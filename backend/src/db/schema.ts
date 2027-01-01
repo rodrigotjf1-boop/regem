@@ -7249,3 +7249,66 @@ export const cameraFotoAjuste = pgTable('camera_foto_ajuste', {
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
 });
+
+// ===== o recorte do balcão e as câmeras pelo Farol ===== (mig 667; fase OL3)
+// Só da nuvem. A imagem (`conteudo`, cifrada) não está aqui de propósito: só `modules/camera-e-foto/recortes.service.ts` a lê, na rota do presidente.
+export const caixaRecorte = pgTable('caixa_recorte', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  casoId: uuid('caso_id')
+    .notNull()
+    .references(() => caixaCaso.id, { onDelete: 'cascade' }),
+  linhaId: uuid('linha_id').notNull(),
+  em: timestamp('em', { withTimezone: true }).notNull(),
+  situacao: text('situacao').notNull().default('pedido'), // pedido | pronto | sem_recorte
+  tentativa: smallint('tentativa').notNull().default(1),
+  farolId: uuid('farol_id'),
+  noFarol: boolean('no_farol').notNull().default(false),
+  motivo: text('motivo'),
+  camera: text('camera'),
+  canal: smallint('canal'),
+  instante: timestamp('instante', { withTimezone: true }),
+  relogioS: integer('relogio_s'),
+  relogioEm: timestamp('relogio_em', { withTimezone: true }),
+  mime: text('mime'),
+  bytes: integer('bytes'),
+  largura: integer('largura'),
+  altura: integer('altura'),
+  sha256: text('sha256'),
+  pedidoEm: timestamp('pedido_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  prontoEm: timestamp('pronto_em', { withTimezone: true }),
+  abertoEm: timestamp('aberto_em', { withTimezone: true }),
+  abertoPor: uuid('aberto_por'),
+  noMaximo: date('no_maximo').notNull(),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const cameraLeitura = pgTable('camera_leitura', {
+  unidadeId: uuid('unidade_id')
+    .primaryKey()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  lidoEm: timestamp('lido_em', { withTimezone: true }),
+  cameras: jsonb('cameras').notNull().default([]),
+  programaLigado: boolean('programa_ligado'),
+  programaVistoEm: timestamp('programa_visto_em', { withTimezone: true }),
+  mandaRecorte: boolean('manda_recorte'),
+  falha: text('falha'),
+  tentouEm: timestamp('tentou_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+export const caixaRecorteAjuste = pgTable('caixa_recorte_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  guardaDias: smallint('guarda_dias').notNull().default(30), // 15 | 30 | 60
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});

@@ -94,7 +94,7 @@ export async function lojasComARotina(ex: Executor, tenantId: string, lojas: rea
 const lojaNaoEncontrada = () => naoAchei('Loja não encontrada.', 'LOJA_NAO_ENCONTRADA');
 
 /** A loja que a tela mostra: a pedida; sem pedido, a primeira. A tela mostra uma por vez, com o seletor quando há mais. */
-export function lojaDaTela(lojas: readonly LojaDaCozinha[], lojaId: string | null | undefined): LojaDaCozinha {
+export function lojaDaTela<L extends LojaDaCozinha>(lojas: readonly L[], lojaId: string | null | undefined): L {
   const alvo = lojaId ? lojas.find((l) => l.id === lojaId) : lojas[0];
   if (!alvo) throw lojaNaoEncontrada();
   return alvo;

@@ -5,10 +5,16 @@ import { AGORA, HOJE, onde, type BancoDaFoto, type LojaDoTeste, type QuemMexe } 
 import { CaixaController } from './caixa.controller';
 import { CaixaRotina } from './caixa.rotina';
 import { CaixaService } from './caixa.service';
+import { CamerasDoFarolController } from './cameras-do-farol.controller';
+import { CamerasDoFarolService } from './cameras-do-farol.service';
 import { CasosDoCaixaService, idDoCaso } from './casos-do-caixa.service';
 import type { TipoDoCaso } from './contas-do-caixa';
+import { FarolRecorteCliente } from './farol-recorte.cliente';
 import { RelogioDaPeca } from './foto.comum';
 import { LigarOCaixaService } from './ligar-o-caixa.service';
+import { OFarol } from './o-farol.teste-spec';
+import { RecortesRotina } from './recortes.rotina';
+import { RecortesService } from './recortes.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -52,7 +58,12 @@ export const RELATORIO = { originalname: 'Relatório de impacto.pdf', mimetype: 
 export class OCaixa {
   readonly relogio = new RelogioDaPeca();
   readonly midia = new MidiaDoCaixa();
+  /** O Farol da loja, de mentira, pelo mesmo contrato do de verdade. */
+  readonly farol = new OFarol(() => this.relogio.agora());
   porta!: CaixaController;
+  cameras!: CamerasDoFarolController;
+  recortes!: RecortesService;
+  doRecorte!: RecortesRotina;
   rotina!: CaixaRotina;
   casos!: CasosDoCaixaService;
   private readonly produtos = new Map<string, string>();
@@ -65,7 +76,12 @@ export class OCaixa {
     const ligar = new LigarOCaixaService(db, this.relogio, this.midia as any, auditoria);
     this.casos = new CasosDoCaixaService(db, this.relogio);
     this.rotina = new CaixaRotina(this.casos);
-    this.porta = new CaixaController(new CaixaService(db, this.relogio, ligar, auditoria), ligar);
+    const cliente = new FarolRecorteCliente();
+    cliente.rede = this.farol.rede;
+    this.recortes = new RecortesService(db, this.relogio, ligar, auditoria, cliente);
+    this.doRecorte = new RecortesRotina(this.recortes);
+    this.cameras = new CamerasDoFarolController(new CamerasDoFarolService(db, this.relogio, cliente));
+    this.porta = new CaixaController(new CaixaService(db, this.relogio, ligar, auditoria, this.recortes), ligar, this.recortes);
   }
   /** Cada teste começa às 10:00 de segunda, 12/07/2027, com a rotina que ainda não olhou nada. */
   limpar(): void {
@@ -73,6 +89,7 @@ export class OCaixa {
     this.noCaixa = null;
     this.midia.guardados.length = 0;
     this.midia.cai = false;
+    this.farol.limpar();
     this.em(AGORA.toISOString());
     this.ligar();
   }
@@ -95,6 +112,48 @@ export class OCaixa {
     this.porta.explicar(u, onde(u), c.id, { id: randomUUID(), versao: c.versao, linhas, motivo: 'desistiu', ...o });
   conversa = async (u: AuthUser, c: { id: string; versao: number }, resultado: string, o: object = {}): Promise<any> =>
     this.porta.conversa(u, onde(u), c.id, { id: randomUUID(), versao: c.versao, resultado, ...o });
+
+  // ─── O recorte e as câmeras ──────────────────────────────────────────────
+
+  pedir = async (u: AuthUser, caso: string, linha: string, loja: string | null = onde(u)): Promise<any> => this.porta.pedirRecorte(u, loja, caso, linha, {});
+  recorte = async (u: AuthUser, caso: string, linha: string, loja: string | null = onde(u)): Promise<any> => this.porta.verRecorte(u, loja, caso, linha, {});
+  imagem = async (u: AuthUser, caso: string, linha: string, loja: string | null = onde(u)): Promise<{ bytes: Buffer; tipo: string }> => {
+    const f = await this.porta.imagemDoRecorte(u, loja, caso, linha, {});
+    const partes: Buffer[] = [];
+    for await (const p of f.getStream()) partes.push(Buffer.from(p));
+    return { bytes: Buffer.concat(partes), tipo: f.getHeaders().type as string };
+  };
+  asCameras = async (u: AuthUser, lojaId?: string, loja: string | null = onde(u)): Promise<any> => this.cameras.ver(u, loja, lojaId ? { lojaId } : {});
+  osRecortes = (t = this.banco.T): Promise<any[]> =>
+    this.banco.q(
+      `select id::text as id, caso_id::text as caso, linha_id::text as linha, situacao, motivo, tentativa, farol_id::text as farol, no_farol, camera, canal, relogio_s, mime, bytes, largura, altura, conteudo,
+              no_maximo::text as no_maximo, aberto_por::text as abriu from caixa_recorte where tenant_id = $1 order by em, id`,
+      [t],
+    );
+  /** A loja que o presidente ligou ao Farol; sem loja, a empresa inteira. */
+  ligadaAoFarol = (loja: LojaDoTeste | null, o: Record<string, unknown> = {}, t = this.banco.T): Promise<string> =>
+    this.banco.novo('integracao_token_loja', {
+      id: randomUUID(), tenant_id: t, unidade_id: loja?.id ?? null, cliente: 'farol', prefixo: 'rgm_it_teste', token_hash: `hash-${randomUUID()}`, escopos: ['cameras.teste'], autorizado_por: randomUUID(),
+      autorizado_por_nome: 'Presidente do teste', autorizado_via: 'autorizacao_loja', ...o,
+    });
+  placa = (loja: LojaDoTeste, lugar = 'caixa', t = this.banco.T): Promise<string> =>
+    this.banco.novo('dados_camera_placa', { id: randomUUID(), tenant_id: t, unidade_id: loja.id, lugar, posta_em: '2027-06-20' });
+  /** O que a loja respondeu em Dados e câmeras: tem câmera, e por quantos dias o gravador guarda. */
+  respondeu = async (loja: LojaDoTeste, guardaDias: number | null = 30, t = this.banco.T): Promise<void> => {
+    await this.banco.q(`insert into dados_camera_loja (tenant_id, unidade_id, tem_camera, guarda_dias) values ($1, $2, true, $3)`, [t, loja.id, guardaDias]);
+  };
+  /** O aviso que a equipe confirmou, falando da câmera, lido por todos. */
+  async avisoDaCamera(q: QuemMexe, texto = 'O presidente pode pedir a imagem da câmera, só da área do caixa, com o rosto apagado.', t = this.banco.T): Promise<string> {
+    const id = await this.documento('A conferência do caixa', { conteudo: JSON.stringify({ texto }) }, t);
+    for (const u of this.aEquipe(q)) await this.leu(u, id, 1, t);
+    return id;
+  }
+  /** Tudo em ordem para pedir: a conferência ligada, a equipe ciente, o relatório, a placa no caixa e a loja no Farol. */
+  async prontoParaORecorte(q: QuemMexe, loja: LojaDoTeste, t = this.banco.T): Promise<void> {
+    await this.ligada({ ciencia_documento_id: await this.avisoDaCamera(q, undefined, t) }, t);
+    await this.placa(loja, 'caixa', t);
+    await this.ligadaAoFarol(loja, {}, t);
+  }
 
   /** A conferência já ligada, com as duas partes prontas, desde o dia 1º. */
   async ligada(o: Record<string, unknown> = {}, t = this.banco.T): Promise<void> {

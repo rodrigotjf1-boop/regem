@@ -15,12 +15,14 @@ import { Selo, texto2 } from '@/components/ui/lista';
 import { BOTAO_DO_PE, Faixa } from '@/components/financeiro/contas/pecas';
 import { Parte } from '@/components/relatorios/bloco';
 import { useLeitura } from '@/components/relatorios/leitura';
+import { AsCameras } from '@/components/camera-e-foto/as-cameras';
 import { DialogoDaFoto, DialogoDoAcerto } from './dialogos-das-cameras';
 import { MudarCameras, type Comeco } from './mudar-cameras';
 import { FaixaDe, Linhas, ParesDe, Quadrinho, useEnvio } from './pecas';
 
 // CÂMERAS (protótipo `mockups/regem-dados-da-loja.html`, "Câmeras"; CD-8 e CD-9), uma loja por vez: o que falta acertar, onde tem câmera, a placa e o
-// combinado. O Regem não vê as imagens: aqui só há o que a loja contou. O presidente cuida de todas; o gerente, da loja dele, se o ajuste deixar.
+// combinado, que a loja contou; e, com a conferência do caixa ligada na empresa, como cada câmera está, que o Farol conta. Nenhuma imagem passa por
+// aqui. O presidente cuida de todas; o gerente, da loja dele, se o ajuste deixar.
 
 type Lojas = CamerasNaTela['lojas'];
 const O_QUE_FALTA: Record<FaltaDizer, Comeco> = { dizer_onde: 'onde', dizer_quem: 'quem', dizer_guarda: 'guarda', dizer_som: 'som' };
@@ -48,7 +50,7 @@ export function Cameras() {
   return (
     <div className="space-y-4">
       <p className={`max-w-3xl text-sm ${texto2}`}>
-        O Regem não vê as imagens. Ele guarda o que a loja combinou: onde tem câmera, a placa, quem vê e quando apaga.
+        O vídeo fica na loja. Aqui está o que ela combinou: onde tem câmera, a placa, quem vê e quando apaga.
         {leitura.dados?.loja ? ` E pergunta de novo a cada ${leitura.dados.loja.deNovo} meses.` : ''}
       </p>
       {lojas.current.length > 1 && (
@@ -197,6 +199,8 @@ function DeUmaLoja({ loja, aoMudar }: { loja: CamerasDaLoja; aoMudar: () => void
           </div>
         </div>
       )}
+
+      <AsCameras lojaId={loja.id} temCamera={!!loja.tem} versao={loja.versao} baixandoAPlaca={baixando} aoBaixarAPlaca={() => void baixarPlaca()} />
 
       {aberto?.qual === 'mudar' && <MudarCameras loja={loja} comeco={aberto.comeco} {...doDialogo} />}
       {aberto?.qual === 'acerto' && <DialogoDoAcerto lojaId={loja.id} acerto={aberto.acerto} hoje={loja.hoje} {...doDialogo} />}

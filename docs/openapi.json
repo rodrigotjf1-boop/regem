@@ -46992,6 +46992,132 @@
         ]
       }
     },
+    "/api/v1/camera-e-foto/caixa/casos/{id}/recortes/{linha}": {
+      "post": {
+        "operationId": "CaixaController_pedirRecorte",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "linha",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa"
+        ]
+      },
+      "get": {
+        "operationId": "CaixaController_verRecorte",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "linha",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Caixa"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/caixa/casos/{id}/recortes/{linha}/imagem": {
+      "get": {
+        "operationId": "CaixaController_imagemDoRecorte",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "linha",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Caixa"
+        ]
+      }
+    },
+    "/api/v1/camera-e-foto/cameras": {
+      "get": {
+        "operationId": "CamerasDoFarolController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CamerasDoFarol"
+        ]
+      }
+    },
     "/api/v1/admissoes/previa": {
       "post": {
         "operationId": "AdmissaoController_previa",

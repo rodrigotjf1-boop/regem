@@ -176,13 +176,20 @@ export class CasosDoCaixaService {
    */
   async virarContagem(soDaEmpresa?: string): Promise<number> {
     const so = soDaEmpresa ? sql`and tenant_id = ${soDaEmpresa}::uuid` : sql``;
-    return linhas(
-      await this.db.execute(sql`
+    return this.db.transaction(async (tx) => {
+      const ids = linhas(
+        await tx.execute(sql`
+          select id::text as id from caixa_caso where sessao_id is not null and coalesce(fechado_em, turno_fechado_em) < ${instante(this.relogio.agora() - DIAS_DO_CASO * DIA)} ${so} order by id for update`),
+      ).map((l) => String(l.id));
+      if (!ids.length) return 0;
+      // O recorte sai antes: 90 dias é o máximo dele também, e ele aponta para o id que vai mudar (mig 667).
+      await tx.execute(sql`delete from caixa_recorte where caso_id = any(${listaPg(ids)}::uuid[])`);
+      await tx.execute(sql`
         update caixa_caso set id = gen_random_uuid(), sessao_id = null, caixa = '', dia = date_trunc('month', dia)::date, iguais = '[]'::jsonb, linhas = '[]'::jsonb, conversa = null, toques = '{}'::jsonb,
                turno_fechado_em = date_trunc('month', dia)::timestamptz, lido_em = date_trunc('month', dia)::timestamptz, criado_em = date_trunc('month', dia)::timestamptz,
                fechado_em = date_trunc('month', dia)::timestamptz, versao = versao + 1, updated_at = clock_timestamp()
-         where sessao_id is not null and coalesce(fechado_em, turno_fechado_em) < ${instante(this.relogio.agora() - DIAS_DO_CASO * DIA)} ${so}
-        returning 1 as um`),
-    ).length;
+         where id = any(${listaPg(ids)}::uuid[])`);
+      return ids.length;
+    });
   }
 }

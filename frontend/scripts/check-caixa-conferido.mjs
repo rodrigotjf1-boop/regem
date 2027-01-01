@@ -1,7 +1,8 @@
-// Confere a parte "Caixa e câmera" (`src/lib/caixa-conferido.ts`, `api-caixa-conferido.ts` e as telas de `src/components/camera-e-foto/`; protótipo
-// `regem-camera-e-foto`, OL-1 a OL-8, mig 654): as listas da tela contra as da porta (V74), cada resposta gravada do serviço contra o tipo que a tela
-// lê (ERR-1919), cada chamada contra a rota e o DTO dela (V100, V158) e só o que mudou indo à porta (V16). O que não pode existir em lugar nenhum:
-// quem estava no turno, e a parte aparecendo para quem não é o presidente.
+// Confere a parte "Caixa e câmera" (`src/lib/caixa-conferido.ts`, `recorte-do-caixa.ts`, `api-caixa-conferido.ts` e as telas de
+// `src/components/camera-e-foto/`; protótipo `regem-camera-e-foto`, OL-1 a OL-8, migs 654 e 667): as listas da tela contra as da porta (V74), cada
+// resposta gravada do serviço contra o tipo que a tela lê (ERR-1919), cada chamada contra a rota e o DTO dela (V100, V158) e só o que mudou indo à
+// porta (V16). O que não pode existir em lugar nenhum: quem estava no turno, a parte aparecendo para quem não é o presidente, e o recorte nas câmeras
+// que o gerente vê.
 // Uso: npm run check:caixa-conferido
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -12,13 +13,15 @@ import {
 
 const porta = join(modulos, 'camera-e-foto');
 const { abrir, fim } = osModulos(
-  'caixa-conferido', 'api-caixa-conferido', 'auditoria-camera-e-foto', 'conciliacao', 'padrao-por-foto', 'api-cozinha', 'contagem-leitura', 'fila-do-aparelho', 'cozinha', 'leitura-com-aba-visivel',
+  'caixa-conferido', 'recorte-do-caixa', 'api-caixa-conferido', 'auditoria-camera-e-foto', 'conciliacao', 'padrao-por-foto', 'api-cozinha', 'contagem-leitura', 'fila-do-aparelho', 'cozinha', 'leitura-com-aba-visivel',
 );
 
 try {
   const lib = join(front, 'lib', 'caixa-conferido.ts');
   const c = await abrir('caixa-conferido');
-  const { apiCaixa } = await abrir('api-caixa-conferido');
+  const libDoRecorte = join(front, 'lib', 'recorte-do-caixa.ts');
+  const q = await abrir('recorte-do-caixa');
+  const { apiCaixa, apiCamerasDoFarol } = await abrir('api-caixa-conferido');
   const { ACOES_DA_CAMERA_E_FOTO } = await abrir('auditoria-camera-e-foto');
   const R = respostasGravadas('caixa-conferido-respostas.json');
   const contas = ler(join(porta, 'contas-do-caixa.ts'));
@@ -41,9 +44,10 @@ try {
   assert.deepEqual([uniaoDe(lib, 'ResultadoDaConversa'), c.COMO_FICOU.map((x) => x.v)], [resultados, resultados], 'como a conversa ficou');
   assert.deepEqual([...c.A_PARTIR_DE], JSON.parse(/export const A_PARTIR_DE = (\[[^\]]+\])/.exec(contas)[1]), 'a partir de quantos');
   assert.deepEqual({ ...c.LIMITES_DO_CAIXA }, { texto: numero(servico, 'TEXTO_NO_MAXIMO'), avisoNoMinimo: numero(ligar, 'TEXTO_NO_MINIMO'), avisoNoMaximo: Number(/@MaxLength\((6000),/.exec(oDto)?.[1]) }, 'os limites');
-  const telas = ['secao-do-caixa.tsx', 'quadros-do-caixa.tsx', 'lista-dos-casos.tsx', 'gaveta-do-caso.tsx', 'anotar-no-caso.tsx', 'antes-de-ligar.tsx', 'ajustes-do-caixa.tsx', 'use-parte-do-caixa.ts', 'ajustes-em-gaveta.tsx'].map((x) =>
-    join(front, 'components', 'camera-e-foto', x),
-  );
+  const telas = [
+    'secao-do-caixa.tsx', 'quadros-do-caixa.tsx', 'lista-dos-casos.tsx', 'gaveta-do-caso.tsx', 'anotar-no-caso.tsx', 'antes-de-ligar.tsx', 'ajustes-do-caixa.tsx', 'use-parte-do-caixa.ts',
+    'ajustes-em-gaveta.tsx', 'o-recorte.tsx', 'para-ver-o-recorte.tsx', 'as-cameras.tsx', 'gaveta-da-camera.tsx', 'dialogos-da-camera.tsx',
+  ].map((x) => join(front, 'components', 'camera-e-foto', x));
   const daTela = Object.fromEntries(telas.map((t) => [t.split(/[\\/]/).pop(), semComentario(ler(t))]));
   // Os números que a tela escreve são os da conta.
   const [acompanha, guarda, minimo] = [numero(contas, 'DIAS_ACOMPANHANDO'), numero(contas, 'DIAS_DO_CASO'), numero(contas, 'TURNOS_NO_MINIMO')];
@@ -52,8 +56,25 @@ try {
   assert.match(daTela['ajustes-do-caixa.tsx'], new RegExp(`No máximo ${guarda} dias`));
   for (const x of ['secao-do-caixa.tsx', 'antes-de-ligar.tsx']) assert.match(daTela[x], new RegExp(`menos de ${minimo} turnos no mesmo dia da semana`), x);
 
+  // O recorte e as câmeras: as situações, o que falta e os prazos são os da porta.
+  const [doRecorte, dasCameras] = [join(porta, 'recorte-do-caixa.ts'), join(porta, 'cameras-do-farol.ts')];
+  assert.deepEqual(uniaoDe(libDoRecorte, 'FaltaDoRecorte'), uniaoDe(doRecorte, 'FaltaDoRecorte'), 'o que falta antes de pedir');
+  assert.deepEqual(Object.keys(q.COMO_RESOLVER), uniaoDe(doRecorte, 'FaltaDoRecorte'), 'e onde se resolve cada coisa');
+  assert.deepEqual(uniaoDe(libDoRecorte, 'SituacaoDoRecorte'), uniaoDe(join(porta, 'recortes.service.ts'), 'SituacaoDoRecorte'), 'as situações do recorte');
+  assert.deepEqual(uniaoDe(libDoRecorte, 'SituacaoDaCamera'), uniaoDe(dasCameras, 'SituacaoDaCamera'), 'as situações da câmera, na ordem da lista');
+  assert.deepEqual([...q.SITUACOES_DA_CAMERA], uniaoDe(dasCameras, 'SituacaoDaCamera'), 'a tela filtra por todas');
+  assert.deepEqual([...c.GUARDAS_DO_RECORTE], JSON.parse(/export const GUARDAS_DO_RECORTE = (\[[^\]]+\])/.exec(ler(doRecorte))[1]), 'por quantos dias guardar');
+  for (const motivo of ['sem_imagem_na_hora', 'hora_apagada']) assert.match(ler(doRecorte), new RegExp(`^  ${motivo}: \\{`, 'm'), `o servidor manda ${motivo}`);
+
   // ── ERR-1919: cada resposta gravada do serviço cabe inteira no tipo que a tela lê ──
-  const { conferir, sobraram, quantas } = compararComOsTipos(R, [[/^aba · /, 'AbaDoCaixa'], [/^(caso|feito) · /, 'UmCaso'], [/^ajustes · /, 'AjustesDoCaixa']], comparador(lib));
+  const [doCaixa, daCamera] = [comparador(lib), comparador(libDoRecorte)];
+  const { conferir, sobraram, quantas } = compararComOsTipos(
+    R,
+    [
+      [/^(recorte · )?aba( |$)/, 'AbaDoCaixa'], [/^(caso|feito|recorte · caso)( |$)/, 'UmCaso'], [/^ajustes · /, 'AjustesDoCaixa'], [/^recorte · /, 'RecorteNaTela'], [/^cameras · /, 'CamerasDoFarol'],
+    ],
+    (valor, tipo, nome) => (['RecorteNaTela', 'CamerasDoFarol'].includes(tipo) ? daCamera : doCaixa)(valor, tipo, nome),
+  );
   assert.deepEqual(sobraram, [], 'as respostas que ninguém comparou com um tipo');
   for (const [nome, code, dentro, tipo] of [
     ['caso fechado', 'CASO_FECHADO', 'caso', 'UmCaso'], ['mudou no meio', 'MUDOU_NO_MEIO', 'caso', 'UmCaso'], ['falta para ligar', 'FALTA_PARA_LIGAR', 'ajustes', 'LigarOCaixa'], ['os ajustes mudaram', 'MUDOU', 'ajustes', 'LigarOCaixa'],
@@ -62,11 +83,20 @@ try {
     assert.deepEqual([status, corpo.code], [409, code], `recusa: ${nome}`);
     conferir(`recusa · ${nome}`, corpo.details[dentro], tipo);
   }
+  const semNada = R['recusa · falta para o recorte'];
+  assert.deepEqual([semNada.status, semNada.corpo.code], [409, 'FALTA_PARA_O_RECORTE'], 'sem a placa, a ciência ou o relatório, a porta recusa antes de pedir');
+  for (const o of semNada.corpo.details.falta) assert.ok(o.diz && q.COMO_RESOLVER[o.o], `a tela sabe dizer onde se resolve: ${o.o}`);
 
   // ── O que não pode existir: quem estava no turno ──
   const DE_QUEM = /colaborador|operador|atendente|"quem"|quemId|porId|autor|abertoPor|fechadoPor|"pin/i;
   assert.doesNotMatch(JSON.stringify(R), DE_QUEM, 'nenhuma resposta diz quem estava no turno');
-  assert.doesNotMatch(semComentario(ler(lib)), DE_QUEM, 'nem a tela tem onde pôr');
+  for (const x of [lib, libDoRecorte]) assert.doesNotMatch(semComentario(ler(x)), DE_QUEM, 'nem a tela tem onde pôr');
+  // Do recorte, o gerente não sabe que existe: nem o campo vai na resposta dele, e a tela só fala dele com o campo na mão.
+  const daGerencia = Object.entries(R).filter(([n]) => /^cameras · .*gerente/.test(n));
+  assert.ok(daGerencia.length >= 2, 'as respostas do gerente');
+  for (const [nome, x] of daGerencia) assert.doesNotMatch(JSON.stringify(x), /"caixas"|recorte/i, `${nome}: nada do que é do caixa`);
+  for (const [nome, x] of daGerencia) assert.doesNotMatch(JSON.stringify([x.cameras.map(q.topoDaCamera), x.cameras.map(q.oQueConfere), q.oQuePedemAsCameras(x.cameras).map((p) => p.texto), q.recadoDoFarol(x, false)]), /recorte|desconto|do caixa/i, `${nome}: nem nas frases`);
+  assert.match(daTela['gaveta-da-camera.tsx'], /\{c\.caixas && <Par rotulo="Para o Regem">/, 'na gaveta também');
 
   // ── As palavras, com os números do desenho ──
   const claro = (x) => JSON.parse(semNbsp(JSON.stringify(x)));
@@ -108,6 +138,59 @@ try {
   assert.deepEqual(c.partesDosTrinta(trinta).map((p) => p.quantos), [11, 2, 2, 1]);
   for (const [nome, { trinta: t }] of Object.entries(R).filter(([n]) => n.startsWith('aba · '))) assert.equal(c.partesDosTrinta(t).reduce((s, p) => s + p.quantos, 0), t.registros, `${nome}: as partes somam o total`);
 
+  // ── O recorte: onde está o trecho, o relógio que já entrou na conta e quanto tempo ele fica ──
+  const r = (nome) => R[`recorte · ${nome}`];
+  assert.equal(q.ondeEstaOTrecho(r('pronto')), 'O trecho inteiro está no gravador: câmera 2 (Balcão), sábado, 10/07, das 23:52 às 23:54. Fica lá até 09/08.');
+  assert.equal(q.ondeEstaOTrecho({ motivo: null, gravador: { ...r('pronto').gravador, ficaAte: null } }), 'O trecho inteiro está no gravador: câmera 2 (Balcão), sábado, 10/07, das 23:52 às 23:54.', 'sem saber por quantos dias, a frase não aparece');
+  assert.equal(q.ondeEstaOTrecho({ motivo: null, gravador: { ...r('pronto').gravador, camera: null } }), 'O trecho inteiro pode estar no gravador da loja: sábado, 10/07, das 23:52 às 23:54. Fica lá até 09/08.');
+  assert.equal(q.ondeEstaOTrecho({ motivo: null, gravador: { ...r('pronto').gravador, jaSaiu: true } }), 'O gravador da loja guarda até 09/08. O trecho inteiro não deve estar mais lá.');
+  assert.equal(q.ondeEstaOTrecho(r('não gravou nessa hora')), null, 'a câmera parada não manda procurar o que não existe');
+  assert.deepEqual([r('pronto'), r('relógio certo'), r('relógio que ninguém mediu')].map((x) => q.oRelogioDiz(x.relogio)), [
+    'O relógio do gravador está 7 minutos adiantado. Já descontei.', 'O relógio do gravador está certo.',
+    'Não sei se o relógio do gravador está certo: ninguém mediu ainda. Procure também um pouco antes e um pouco depois.',
+  ]);
+  const imagens = (nome) => r(nome).imagens;
+  assert.deepEqual([imagens('caso'), imagens('caso com ele'), imagens('caso explicado')].map(q.quantoFica), ['Nenhum guardado', 'Fica até o caso fechar, no máximo até 08/10', 'Apaga em 09/08']);
+  assert.deepEqual([q.quemAbriu(imagens('caso').abriu), q.quemAbriu(imagens('caso com ele').abriu), q.quemAbriu({ voce: false, nome: null, em: '12/07', hora: '10:00' })], ['Ninguém ainda', 'Você, em 12/07, às 10:00', 'Outra pessoa, em 12/07, às 10:00']);
+  assert.deepEqual([q.noGravadorAte({ ficaAte: null, jaSaiu: false }), q.noGravadorAte(imagens('caso').noGravador)], [null, 'Até 09/08']);
+  const linha = (situacao, semImagem = false) => ({ situacao, semImagem });
+  assert.deepEqual(
+    [q.doRecorte(linha('nenhum'), true), q.doRecorte(linha('nenhum', true), true), q.doRecorte(linha('pedido', true), true), q.doRecorte(linha('sem_recorte'), true), q.doRecorte(linha('sem_recorte'), false), q.doRecorte(linha('pronto'), false)],
+    ['ver', 'parada', 'ver', 'ver', null, 'ver'], 'sem poder pedir, só se abre o que já veio',
+  );
+  assert.deepEqual(['caso', 'caso com ele', 'caso explicado', 'caso sem a placa', 'caso sem o Farol'].map((n) => c.podePedirRecorte(r(n))), [true, true, false, false, false]);
+  assert.match(daTela['ajustes-do-caixa.tsx'], /O caso aberto fica até fechar, no máximo 90 dias\./);
+  assert.equal(numero(ler(doRecorte), 'DIAS_NO_MAXIMO'), 90, 'e é esse o máximo da conta');
+  assert.match(daTela['ajustes-do-caixa.tsx'], /Mil recortes custam perto de R\$\\u00a02,58\.', tipo: 'livre', desenhar: nuncaMuda\('Ainda não'\)/, 'a IA não olha o recorte nesta fase');
+  // O que falta para pedir, loja por loja.
+  const paraVer = (nome) => q.paraVerORecorte(r(nome).ligar.recorte, !!r(nome).ligar.ciencia.titulo).map((p) => [p.o, p.pronta, p.texto]);
+  assert.deepEqual(paraVer('aba'), [['aviso', true, 'A equipe sabe que a imagem pode ser pedida.'], ['placa', true, 'A loja marcou que ela está lá.'], ['farol', true, 'Está ligado.']]);
+
+  // ── As câmeras ──
+  const cams = (nome) => R[`cameras · ${nome}`];
+  const pedem = (nome) => q.oQuePedemAsCameras(cams(nome).cameras).map((p) => [p.o, p.titulo, p.texto]);
+  assert.deepEqual(pedem('o que pede você'), [
+    ['parada', 'Estoque', 'Sem imagem desde segunda, 12/07, por volta das 01:00. É a 3ª vez em 7 dias.'],
+    ['relogio', 'Balcão', 'O relógio está 4 minutos adiantado. Desconto na conta até alguém acertar.'],
+    ['placa', 'Balcão e Caixa do delivery', 'Falta a placa de aviso nestas áreas.'],
+  ]);
+  assert.equal(pedem('do gerente')[1][2], 'O relógio está 4 minutos adiantado. A hora da gravação sai trocada até alguém acertar.');
+  assert.match(pedem('conserto pedido')[0][2], / A manutenção já foi pedida\.$/);
+  assert.deepEqual([pedem('tudo certo'), q.recadoDoFarol(cams('tudo certo'), true)], [[], null]);
+  assert.equal(numero(ler(dasCameras), 'DIAS_DAS_QUEDAS'), 7, 'os dias que a frase diz');
+  assert.deepEqual(q.COMO_ACERTAR(cams('o que pede você').cameras[1])[2], 'Se não tiver, tire 4 minutos à mão.');
+  const recados = ['programa desligado', 'a leitura de antes', 'o Farol não respondeu', 'o Farol de antes', 'nenhuma', 'sem ligação'].map((n) => q.recadoDoFarol(cams(n), true));
+  assert.deepEqual(recados.map((x) => x?.titulo ?? null), [
+    'O programa do Farol está desligado na loja', 'O Farol não respondeu agora', 'O Farol não respondeu agora', 'O Farol desta loja ainda não conta como estão as câmeras',
+    'O programa do Farol está desligado na loja', 'O Farol não está ligado nesta loja',
+  ]);
+  assert.match(recados[1].texto, /^O que está aqui é de /);
+  assert.equal(recados[2].texto, 'Ainda não sei como as câmeras estão.');
+  assert.match(recados[5].texto, /abra Conexões e toque em "Conectar ao Regem"\.$/);
+  assert.match(q.recadoDoFarol(cams('sem ligação, do gerente'), false).texto, /Quem liga é o presidente\.$/);
+  for (const nome of ['o que pede você', 'conserto pedido'])
+    for (const { manutencao: m } of cams(nome).cameras.filter((x) => x.manutencao)) assert.deepEqual([m.prioridade, m.titulo.length <= 120, m.equipamentoRef.length > 0], ['alta', true, true], 'o pedido cabe na manutenção');
+
   // ── Antes de ligar ──
   const L = (nome) => R[`ajustes · ${nome}`];
   assert.deepEqual(['nada pronto', 'sete de nove', 'falta uma parte', 'tudo pronto'].map((n) => c.quandoAbre(L(n).faltam)), [
@@ -119,7 +202,10 @@ try {
   assert.equal(c.quemEntrouDepois({ ...L('sete de nove'), ligado: true }), '2 pessoas ainda não leram o aviso à equipe.', 'conta, sem dizer quem');
   assert.equal(c.quemEntrouDepois({ ...L('nada pronto'), ligado: true }), 'O aviso à equipe saiu do ar. Publique outro.');
   const valores = c.ajustesDoCaixaNaTela(L('ligado'));
-  assert.deepEqual([valores, c.corpoDosAjustesDoCaixa({ ...valores, aPartirDe: '6' }, ['aPartirDe']), c.corpoDosAjustesDoCaixa(valores, [])], [{ ligado: true, aPartirDe: '4' }, { aPartirDe: 6 }, {}], 'só o que mudou, e o número como número');
+  assert.deepEqual(
+    [valores, c.corpoDosAjustesDoCaixa({ ...valores, aPartirDe: '6' }, ['aPartirDe']), c.corpoDosAjustesDoCaixa({ ...valores, guardaRecorteDias: '60' }, ['guardaRecorteDias']), c.corpoDosAjustesDoCaixa(valores, [])],
+    [{ ligado: true, aPartirDe: '4', guardaRecorteDias: '30' }, { aPartirDe: 6 }, { guardaRecorteDias: 60 }, {}], 'só o que mudou, e o número como número',
+  );
 
   // ── V100 e V158: cada chamada do cliente existe na porta e leva só o que o DTO lê ──
   const P = '/camera-e-foto/caixa';
@@ -131,7 +217,10 @@ try {
     [() => apiCaixa.explicar('c1', { ...daAnotacao, linhas: ['l1'], motivo: 'errado', texto: 'x' }), `POST ${P}/casos/:id/explicar`, 'ExplicarDto', ['texto']],
     [() => apiCaixa.conversar('c1', { ...daAnotacao, resultado: 'acompanha' }), `POST ${P}/casos/:id/conversa`, 'ConversaDto', []],
     [() => apiCaixa.ajustes(), `GET ${P}/ajustes`, null, []],
-    [() => apiCaixa.mudarAjustes({ versao: 0, ...c.corpoDosAjustesDoCaixa(valores, Object.keys(valores)) }), `POST ${P}/ajustes`, 'AjustesDoCaixaDto', ['ligado', 'aPartirDe']],
+    [() => apiCaixa.mudarAjustes({ versao: 0, ...c.corpoDosAjustesDoCaixa(valores, Object.keys(valores)) }), `POST ${P}/ajustes`, 'AjustesDoCaixaDto', ['ligado', 'aPartirDe', 'guardaRecorteDias']],
+    [() => apiCaixa.pedirRecorte('c1', 'l1'), `POST ${P}/casos/:id/recortes/:linha`, null, []],
+    [() => apiCaixa.verRecorte('c1', 'l1'), `GET ${P}/casos/:id/recortes/:linha`, null, []],
+    [() => apiCaixa.imagemDoRecorte('c1', 'l1'), `GET ${P}/casos/:id/recortes/:linha/imagem`, null, []],
     [() => apiCaixa.usarDocumento({ versao: 0, documentoId: 'd1' }), `POST ${P}/ciencia`, 'CienciaDoCaixaDto', ['documentoId']],
     [() => apiCaixa.publicarAviso({ versao: 0, id: 'u-1', texto: 'x' }), `POST ${P}/ciencia`, 'CienciaDoCaixaDto', ['id', 'texto']],
     [() => apiCaixa.guardarImpacto(new File(['x'], 'relatorio.pdf', { type: 'application/pdf' })), `POST ${P}/impacto`, { arquivo: true }, []],
@@ -139,7 +228,9 @@ try {
   // As duas anotações herdam a tentativa, a versão e o texto da mesma classe.
   const { DoCasoDto, ...outros } = dtosDe(join(porta, 'dto', 'caixa.dto.ts'));
   const dtos = Object.fromEntries(Object.entries(outros).map(([nome, campos]) => [nome, ['ExplicarDto', 'ConversaDto'].includes(nome) ? { ...DoCasoDto, ...campos } : campos]));
-  await conferirAsChamadas({ casos: chamadas, rotas, dtos, cliente: apiCaixa, nomeDoCliente: 'apiCaixa', param: /:id/g });
+  await conferirAsChamadas({ casos: chamadas, rotas, dtos, cliente: apiCaixa, nomeDoCliente: 'apiCaixa', param: /:(id|linha)/g });
+  const rotasDasCameras = rotasDe(join(porta, 'cameras-do-farol.controller.ts'));
+  await conferirAsChamadas({ casos: [[() => apiCamerasDoFarol.ver('l1'), 'GET /camera-e-foto/cameras', 'VerAsCamerasDto', ['lojaId']]], rotas: rotasDasCameras, dtos, cliente: apiCamerasDoFarol, nomeDoCliente: 'apiCamerasDoFarol' });
 
   // ── Só o presidente: a porta, a chave e a pergunta ──
   const controle = semComentario(ler(join(porta, 'caixa.controller.ts')));
@@ -166,7 +257,7 @@ try {
 
   // ── Os textos, as recusas e os caminhos ──
   const doModulo = [...arquivosDe(porta), join(porta, 'dto', 'caixa.dto.ts')];
-  const arquivos = [lib, join(front, 'lib', 'api-caixa-conferido.ts'), ...telas];
+  const arquivos = [lib, libDoRecorte, join(front, 'lib', 'api-caixa-conferido.ts'), ...telas];
   const recusas = conferirAsRecusas([...arquivos, join(front, 'components', 'camera-e-foto', 'pecas.tsx')], doModulo.map(ler).join('\n'));
   assert.ok(recusas >= 3, 'achei os códigos que a tela trata');
   conferirOsTextos(arquivos, (texto, nome) => {

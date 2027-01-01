@@ -45,7 +45,8 @@ export function provaDaGravacao(url: () => string): void {
 
       const [a] = await arquivos(p.id);
       expect(a).toMatchObject({ tipo: 'pedido_assinado', mime: 'image/png', bytes: FOTO.length, vence_em: null, endereco_hash: null, cliente_id: null, candidato_id: null, colaborador_id: null, saiu_em: null });
-      expect(a.conteudo.includes('PNG')).toBe(false);
+      // Os 8 primeiros bytes do PNG: três letras soltas caem por sorte no texto cifrado.
+      expect(a.conteudo.includes(FOTO.subarray(0, 8))).toBe(false);
       expect(await l.papeis.pedidoAssinado(l.paulo, null, p.id)).toEqual({ nome: `pedido-assinado-${p.numero}.png`, mime: 'image/png', bytes: FOTO });
       await expect(l.papeis.pedidoAssinado(l.marina, l.CENTRO, p.id)).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
 

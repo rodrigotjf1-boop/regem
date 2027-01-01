@@ -111,7 +111,7 @@ const resumo = (x: OEstado): string =>
   ]);
 
 /**
- * AS CÂMERAS DE CADA LOJA (fase CD2; CD-8 e CD-9): o que a loja combinou, o que falta acertar e a placa. O Regem não vê, não recebe e não guarda
+ * AS CÂMERAS DE CADA LOJA (fase CD2; CD-8 e CD-9): o que a loja combinou, o que falta acertar e a placa. Esta peça não vê, não recebe e não guarda
  * imagem de câmera; a única foto é a da câmera no teto e a da placa na parede, tirada pela loja.
  *
  * O presidente (e o C&O) cuida de todas; o gerente, da loja dele, quando o ajuste deixa. Toda gravação segura a linha da loja, confere a versão que a

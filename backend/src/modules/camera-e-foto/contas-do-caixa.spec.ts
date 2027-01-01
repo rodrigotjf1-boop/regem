@@ -113,6 +113,8 @@ describe('o nome do caixa', () => {
   it('é o que a loja deu, e nunca o de uma pessoa da equipe', () => {
     const nome = (t: string | null, o: 'pdv' | 'delivery' = 'pdv') => nomeDoCaixa(t, o, equipe);
     expect([nome('Caixa 2'), nome('  PDV   1 '), nome(null), nome('', 'delivery')]).toEqual(['Caixa 2', 'PDV 1', 'caixa do balcão', 'caixa do delivery']);
+    // Cortado no espaço, não sobra um no fim: o Farol devolve o nome aparado, e os dois têm de ser iguais.
+    expect(nome(`${'x'.repeat(39)} da frente`)).toBe('x'.repeat(39));
     expect(['Caixa da Ana', 'PDV lucia', 'JOSÉ', 'Ana', 'Caixa do Santos'].map((t) => nome(t))).toEqual(Array(5).fill('caixa do balcão'));
     // O pedaço de um nome dentro de outra palavra não é o nome.
     expect(['Caixa Banana', 'Caixa dos fundos', 'Caixa das bebidas'].map((t) => nome(t))).toEqual(['Caixa Banana', 'Caixa dos fundos', 'Caixa das bebidas']);

@@ -1,0 +1,174 @@
+{
+  "sobre": "O recorte do caixa: o Regem pede uma imagem da área do caixa numa hora, o programa da loja corta essa área, apaga os rostos ali mesmo e manda só isso. Os três lados leem este arquivo: a API e o programa da loja (aqui) e o Regem (a cópia dele).",
+  "comando": {
+    "tipo": "recortar_caixa",
+    "pontoId": "6f0c1a52-3c0e-4f0e-9a53-0d6f3f5b7a11",
+    "parametros": {
+      "zonaId": "c2b7f7de-5d5b-4a0c-8b53-2f4f0a7d9c22",
+      "caixa": "Caixa 1",
+      "hora": "2026-12-27T00:14:20.000Z",
+      "ladoMaior": 960
+    }
+  },
+  "resultadoPronto": {
+    "imagemBase64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==",
+    "tipo": "image/jpeg",
+    "largura": 640,
+    "altura": 360,
+    "instante": "2026-12-27T00:14:21.000Z",
+    "rostoApagado": true,
+    "relogioS": 420
+  },
+  "resultadoSemRecorte": {
+    "motivo": "hora_apagada",
+    "relogioS": 420
+  },
+  "relogios": {
+    "caminho": "/v1/agentes/relogios",
+    "corpo": {
+      "relogios": [{ "pontoId": "6f0c1a52-3c0e-4f0e-9a53-0d6f3f5b7a11", "adiantadoS": 420 }]
+    },
+    "resposta": { "ok": true, "guardados": 1 }
+  },
+  "limites": {
+    "areaMaior": 0.6,
+    "ladoMaior": 960,
+    "bytesDaImagem": 1500000,
+    "vidaDaImagemHoras": 24
+  },
+  "motivos": {
+    "falta_a_area": "Falta marcar a área deste caixa numa câmera do Farol.",
+    "area_larga": "A área marcada para este caixa pega quase a imagem toda. Marque só o balcão.",
+    "sem_camera": "A loja não tem câmera ligada no Farol.",
+    "sem_imagem_na_hora": "A câmera não gravou nessa hora.",
+    "hora_apagada": "O gravador da loja já apagou essa hora.",
+    "ainda_gravando": "O gravador ainda está fechando esse trecho. Peça de novo em alguns minutos.",
+    "programa_desligado": "O programa do Farol na loja está desligado.",
+    "programa_antigo": "O programa do Farol na loja precisa ser atualizado para mandar o recorte.",
+    "sem_como_apagar_rosto": "O computador da loja não consegue apagar os rostos. Sem isso, a imagem não sai de lá.",
+    "gravador_fora": "O gravador da loja não respondeu.",
+    "falhou": "O programa da loja não conseguiu tirar o recorte."
+  },
+  "porta": {
+    "credencial": "Authorization: Bearer fart_… (o token do transporte, com o tipo \"recorte\")",
+    "pedir": {
+      "metodo": "POST",
+      "caminho": "/v1/integracao/recortes",
+      "cabecalhos": { "Idempotency-Key": "de 1 a 255 caracteres visíveis; a mesma chave devolve o mesmo recorte" },
+      "corpo": {
+        "loja_regem_id": "3b1f0a5e-7a44-4f5e-8c57-1f6f2f0f9d33",
+        "caixa": "Caixa 1",
+        "hora": "2026-12-27T00:14:20.000Z"
+      }
+    },
+    "buscar": { "metodo": "GET", "caminho": "/v1/integracao/recortes/{id}?loja_regem_id={loja}" },
+    "apagar": { "metodo": "DELETE", "caminho": "/v1/integracao/recortes/{id}?loja_regem_id={loja}" },
+    "cameras": { "metodo": "GET", "caminho": "/v1/integracao/cameras?loja_regem_id={loja}" },
+    "respostas": {
+      "pedido": {
+        "recorte": {
+          "id": "0b8f3c1e-1c67-4b0c-9f0e-5a8e6a1d4b44",
+          "situacao": "pedido",
+          "motivo": null,
+          "frase": null,
+          "caixa": "Caixa 1",
+          "hora": "2026-12-27T00:14:20.000Z",
+          "instante": null,
+          "camera": "Balcão",
+          "canal": 2,
+          "relogio": null,
+          "pedido_em": "2026-12-27T12:00:00.000Z",
+          "pronto_em": null,
+          "vence_em": "2026-12-28T12:00:00.000Z",
+          "imagem": null
+        }
+      },
+      "pronto": {
+        "recorte": {
+          "id": "0b8f3c1e-1c67-4b0c-9f0e-5a8e6a1d4b44",
+          "situacao": "pronto",
+          "motivo": null,
+          "frase": null,
+          "caixa": "Caixa 1",
+          "hora": "2026-12-27T00:14:20.000Z",
+          "instante": "2026-12-27T00:14:21.000Z",
+          "camera": "Balcão",
+          "canal": 2,
+          "relogio": { "adiantado_s": 420, "medido_em": "2026-12-27T12:00:08.000Z" },
+          "pedido_em": "2026-12-27T12:00:00.000Z",
+          "pronto_em": "2026-12-27T12:00:12.000Z",
+          "vence_em": "2026-12-28T12:00:00.000Z",
+          "imagem": {
+            "tipo": "image/jpeg",
+            "largura": 640,
+            "altura": 360,
+            "marca": "d20f6ffd523b78a86cd2f916fa34af5d1918d75f7b142237c752ad6b254213ab",
+            "base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q=="
+          }
+        }
+      },
+      "sem_recorte": {
+        "recorte": {
+          "id": null,
+          "situacao": "sem_recorte",
+          "motivo": "falta_a_area",
+          "frase": "Falta marcar a área deste caixa numa câmera do Farol.",
+          "caixa": "Caixa 1",
+          "hora": "2026-12-27T00:14:20.000Z",
+          "instante": null,
+          "camera": null,
+          "canal": null,
+          "relogio": null,
+          "pedido_em": null,
+          "pronto_em": null,
+          "vence_em": null,
+          "imagem": null,
+          "areas_marcadas": ["Caixa 2"]
+        }
+      },
+      "apagado": {
+        "recorte": { "id": "0b8f3c1e-1c67-4b0c-9f0e-5a8e6a1d4b44", "situacao": "apagado", "apagado_em": "2026-12-27T12:00:20.000Z" }
+      },
+      "cameras": {
+        "agora": "2026-12-27T12:00:00.000Z",
+        "programa": { "ligado": true, "visto_em": "2026-12-27T11:59:52.000Z", "manda_recorte": true },
+        "cameras": [
+          {
+            "id": "6f0c1a52-3c0e-4f0e-9a53-0d6f3f5b7a11",
+            "nome": "Balcão",
+            "canal": 2,
+            "setor": "Atendimento",
+            "caixas": ["Caixa 1"],
+            "confere": ["Fila no balcão"],
+            "imagem": "com",
+            "vista_em": "2026-12-27T11:00:00.000Z",
+            "sem_imagem_desde": null,
+            "quedas": [],
+            "relogio": { "adiantado_s": 420, "medido_em": "2026-12-27T12:00:08.000Z" }
+          },
+          {
+            "id": "9a7d5b0c-6f6e-4b62-8a55-7c1f5d3e2b55",
+            "nome": "Cozinha",
+            "canal": 5,
+            "setor": "Cozinha",
+            "caixas": [],
+            "confere": [],
+            "imagem": "sem",
+            "vista_em": "2026-12-27T11:00:00.000Z",
+            "sem_imagem_desde": "2026-12-27T01:00:00.000Z",
+            "quedas": ["2026-12-27T01:00:00.000Z", "2026-12-25T01:00:00.000Z", "2026-12-23T02:00:00.000Z"],
+            "relogio": null
+          }
+        ]
+      }
+    },
+    "recusas": [
+      { "status": 401, "erro": "credencial_invalida" },
+      { "status": 403, "erro": "credencial_sem_recorte" },
+      { "status": 404, "erro": "loja_nao_ligada" },
+      { "status": 404, "erro": "nao_encontrado" },
+      { "status": 422, "erro": "chave_reutilizada" },
+      { "status": 429, "erro": "limite" }
+    ]
+  }
+}

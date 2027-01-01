@@ -1,5 +1,6 @@
-// O SERVIDOR SIMULADO e o palco dos dois roteiros da conferência pela foto e pelo caixa (`padrao-por-foto.mjs`, as fotos, a tarefa e a tela da
-// cozinha; `caixa-conferido.mjs`, os turnos que fugiram do comum; mig 654 — `mockups/regem-camera-e-foto.html`).
+// O SERVIDOR SIMULADO e o palco dos três roteiros da conferência pela foto e pelo caixa (`padrao-por-foto.mjs`, as fotos, a tarefa e a tela da
+// cozinha; `caixa-conferido.mjs`, os turnos que fugiram do comum; `recorte-do-balcao.mjs`, o recorte sem rosto e as câmeras; migs 654 e 667 —
+// `mockups/regem-camera-e-foto.html`).
 //
 // AS RESPOSTAS SÃO AS DO SERVIDOR: `padrao-por-foto-respostas.json` e `caixa-conferido-respostas.json` guardam o que a API devolveu num banco de
 // teste, gravado pelas `fotos-roteiro-pg.spec.ts` e `caixa-roteiro-pg.spec.ts` (GRAVAR_RESPOSTAS=1), que também reprovam se um campo mudar (V47,
@@ -43,6 +44,14 @@ export const SALVAR_O_CAIXA = `POST ${CAIXA}/ajustes`;
 export const AVISAR_A_EQUIPE = `POST ${CAIXA}/ciencia`;
 export const GUARDAR_O_IMPACTO = `POST ${CAIXA}/impacto`;
 export const ENVIAR_ARQUIVO = 'POST /midia/upload';
+// o recorte do balcão e as câmeras
+export const PEDIR_O_RECORTE = `POST ${CAIXA}/casos/:id/recortes/:id`;
+export const RECORTE = `GET ${CAIXA}/casos/:id/recortes/:id`;
+export const IMAGEM_DO_RECORTE = `${RECORTE}/imagem`;
+export const AS_CAMERAS = 'GET /camera-e-foto/cameras';
+export const DA_LOJA = 'GET /dados-da-loja/cameras';
+export const PEDIR_A_MANUTENCAO = 'POST /manutencao';
+export const BAIXAR_A_PLACA = 'GET /dados-da-loja/placa';
 // as telas de sempre em que a peça aparece
 export const RETIRADAS = 'GET /vendas/remocoes';
 export const TAREFAS_DO_DIA = 'GET /tarefas-instancias';
@@ -54,6 +63,15 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 export const FOTO_NOVA = 'https://midia.exemplo.com/regem/foto-nova.jpg';
 /** O arquivo que a pessoa escolhe: uma imagem de verdade, que o navegador abre. */
 export const UMA_FOTO = fotoDoVisor('prato.png');
+
+/** O balcão de um recorte, desenhado: as duas pessoas já sem rosto, como ele sai da loja. */
+export const UM_RECORTE = Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#5b6670"/><rect y="210" width="640" height="150" fill="#8a6f4e"/>' +
+    '<rect x="270" y="150" width="110" height="70" fill="#22303a"/><g fill="#3c4a55"><rect x="120" y="120" width="110" height="120"/><rect x="430" y="110" width="120" height="130"/></g>' +
+    '<g fill="#aab2b9"><rect x="140" y="50" width="70" height="80"/><rect x="455" y="38" width="74" height="84"/></g></svg>',
+);
+/** O que a loja contou das câmeras dela, como a tela Dados e câmeras o recebe. */
+const DA_TELA = ler('cameras-e-vazamento-respostas.json');
 
 // ── a tarefa do dia, como a rota de Tarefas a devolve ──
 const DAS_TAREFAS = ler('tarefa-da-maquina-respostas.json');
@@ -82,6 +100,10 @@ const DE_SEMPRE = {
   [CASO]: (S, { id }) => S.casos[id] ?? OS_CASOS[id],
   [AJUSTES_DO_CAIXA]: (S) => S.ajustesDoCaixa,
   [ENVIAR_ARQUIVO]: (S) => S.envio,
+  [RECORTE]: (S) => S.recorte,
+  [IMAGEM_DO_RECORTE]: () => UM_RECORTE,
+  [AS_CAMERAS]: (S) => S.cameras,
+  [DA_LOJA]: (S) => S.daLoja,
   [RETIRADAS]: () => AS_RETIRADAS,
   [TAREFAS_DO_DIA]: (S) => S.doDia,
   [AVISOS_DO_KDS]: (S) => S.avisos,
@@ -103,10 +125,11 @@ const DO_APP = {
 };
 
 const VE_E_MUDA = { ver: true, criar: true, editar: true, excluir: true };
-const PERM = Object.fromEntries(['checklist', 'meu_dia', 'cancelamentos', 'relatorios', 'dashboard', 'producao_kds'].map((p) => [p, VE_E_MUDA]));
+const PERM = Object.fromEntries(['checklist', 'meu_dia', 'cancelamentos', 'relatorios', 'dashboard', 'producao_kds', 'manutencao'].map((p) => [p, VE_E_MUDA]));
 const PESSOAS = {
   presidente: { cat: 'presidente', perfil: 'presidente', nome: 'Helena Prado', perm: PERM },
   gerente: { cat: 'gerente', perfil: 'gerente', nome: 'Marina Lopes', uni: CENTRO.id, perm: PERM },
+  gerenteSemManutencao: { cat: 'gerente', perfil: 'gerente', nome: 'Marina Lopes', uni: CENTRO.id, perm: { checklist: VE_E_MUDA } },
   equipe: { cat: 'execucao', perfil: 'execucao', nome: 'Téo Ramos', uni: CENTRO.id, perm: { meu_dia: VE_E_MUDA } },
 };
 
@@ -123,6 +146,9 @@ export const servidor = (mudou = {}) => ({
   caixa: C['aba · presidente'],
   ajustesDoCaixa: C['ajustes · ligado'],
   envio: { url: FOTO_NOVA, path: 'regem/foto-nova.jpg', mime: 'image/jpeg', tamanho: 1 },
+  recorte: C['recorte · pronto'],
+  cameras: C['cameras · o que pede você'],
+  daLoja: DA_TELA['cameras · centro'],
   doDia: [TAREFA],
   avisos: [],
   /** O armazém das fotos responde? */
@@ -145,7 +171,10 @@ export const servidor = (mudou = {}) => ({
   ...mudou,
 });
 /** O gerente: só a loja dele, e nenhuma palavra do caixa. */
-export const doGerente = (mudou = {}) => servidor({ quem: 'gerente', modulos: { padrao_por_foto: true }, fotos: F['aba · gerente'], ajustesDasFotos: F['ajustes · gerente'], ...mudou });
+export const doGerente = (mudou = {}) =>
+  servidor({
+    quem: 'gerente', modulos: { padrao_por_foto: true }, fotos: F['aba · gerente'], ajustesDasFotos: F['ajustes · gerente'], cameras: C['cameras · do gerente'], daLoja: DA_TELA['cameras · gerente'], ...mudou,
+  });
 
 /** Uma resposta gravada, dada com sucesso. */
 export const deu = (corpo) => ({ status: 200, corpo });
@@ -173,7 +202,7 @@ async function atender(route, S) {
   const metodo = req.method();
   const u = new URL(req.url());
   const p = u.pathname.replace(/^.*\/api\/v1/, '');
-  const id = p.match(UUID)?.[0] ?? null;
+  const [id = null, linha] = p.match(UUID) ?? [];
   const rota = `${metodo} ${p.replace(UUID, ':id')}`;
   const deSempre = DE_SEMPRE[rota] ?? DO_APP[rota];
   const preparada = (S.proximas[rota] ?? []).length > 0;
@@ -184,7 +213,7 @@ async function atender(route, S) {
   }
   S.pedidos.push(`${rota}${metodo === 'GET' ? u.search : ''}`);
   const corpo = metodo === 'GET' ? null : corpoDo(req);
-  if (corpo) S.envios.push({ rota, alvo: id, corpo });
+  if (corpo) S.envios.push({ rota, alvo: id, linha, loja: req.headers()['x-unidade-id'], corpo });
   // A resposta é decidida na chegada: a que ficou presa volta como era, também depois de uma leitura mais nova.
   const proxima = S.proximas[rota]?.shift();
   if (!proxima || proxima.status < 400) Object.assign(S, S.depois[rota]?.shift());
@@ -199,6 +228,7 @@ async function atender(route, S) {
     S.desconhecidos.push(`${rota}: nada gravado para ${umaLinha(JSON.stringify(corpo ?? u.search), 200)}`);
     return responder(route, { statusCode: 404, message: `Cannot ${metodo} /api/v1${p}` }, 404);
   }
+  if (resposta.corpo === UM_RECORTE) return route.fulfill({ status: 200, contentType: 'image/svg+xml', headers: { 'cache-control': 'no-store, private' }, body: UM_RECORTE });
   return responder(route, resposta.corpo, resposta.status);
 }
 

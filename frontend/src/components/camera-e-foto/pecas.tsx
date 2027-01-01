@@ -25,7 +25,7 @@ const mudouCom =
     return true;
   };
 export const mudouNaFoto = mudouCom(['MUDOU_NO_MEIO', 'FOTO_JA_SERVE', 'SEM_FOTO_CERTA', 'NAO_ESTA_DIFERENTE', 'FOTO_COM_GENTE', 'FOTO_SAIU', 'TAREFA_NAO_ENCONTRADA']);
-export const mudouNoCaixa = mudouCom(['MUDOU_NO_MEIO', 'CASO_FECHADO', 'LINHA_JA_EXPLICADA', 'NADA_FALTA', 'MUDOU', 'FALTA_PARA_LIGAR']);
+export const mudouNoCaixa = mudouCom(['MUDOU_NO_MEIO', 'CASO_FECHADO', 'LINHA_JA_EXPLICADA', 'NADA_FALTA', 'MUDOU', 'FALTA_PARA_LIGAR', 'FALTA_PARA_O_RECORTE', 'RECORTE_VENCIDO']);
 
 /**
  * Depois de uma ação a tela relê, e o botão tocado pode sair dela: aí o cursor vai ao alto da parte, em vez de se perder. Só quando a leitura nova

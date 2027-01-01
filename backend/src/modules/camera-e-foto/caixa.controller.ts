@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import type { AuthUser } from '../../auth/auth-user';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -13,6 +13,7 @@ import type { UploadedFileLike } from '../midia/midia.service';
 import { CaixaService } from './caixa.service';
 import { AjustesDoCaixaDto, CienciaDoCaixaDto, ConversaDto, ExplicarDto, idDaRota, lerPelaPorta, semCampos } from './dto/caixa.dto';
 import { LigarOCaixaService } from './ligar-o-caixa.service';
+import { RecortesService } from './recortes.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -28,6 +29,7 @@ export class CaixaController {
   constructor(
     private readonly caixa: CaixaService,
     private readonly ligar: LigarOCaixaService,
+    private readonly recortes: RecortesService,
   ) {}
 
   @Get()
@@ -76,5 +78,27 @@ export class CaixaController {
   @HttpCode(200)
   conversa(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
     return this.caixa.conversa(user, unidade, idDaRota(id), lerPelaPorta(ConversaDto, dto));
+  }
+
+  // O recorte do balcão (fase OL3; mig 667): uma linha do caso, só a área do caixa, com a cabeça de todos apagada na loja.
+  @Post('casos/:id/recortes/:linha')
+  @HttpCode(200)
+  pedirRecorte(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Param('linha') linha: string, @Body() dto: any) {
+    semCampos(dto);
+    return this.recortes.pedir(user, unidade, idDaRota(id), idDaRota(linha));
+  }
+  @Get('casos/:id/recortes/:linha')
+  @Header('Cache-Control', 'no-store')
+  verRecorte(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Param('linha') linha: string, @Query() q: any) {
+    semCampos(q);
+    return this.recortes.um(user, unidade, idDaRota(id), idDaRota(linha));
+  }
+  // Não existe endereço da imagem: ela só sai por aqui, com a sessão do presidente, e não fica guardada no navegador. O nome do arquivo não diz nada.
+  @Get('casos/:id/recortes/:linha/imagem')
+  @Header('Cache-Control', 'no-store, private')
+  async imagemDoRecorte(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Param('linha') linha: string, @Query() q: any) {
+    semCampos(q);
+    const { bytes, mime } = await this.recortes.imagem(user, unidade, idDaRota(id), idDaRota(linha));
+    return new StreamableFile(bytes, { type: mime, disposition: 'inline', length: bytes.length });
   }
 }

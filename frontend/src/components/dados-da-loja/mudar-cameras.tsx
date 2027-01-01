@@ -174,7 +174,7 @@ export function MudarCameras({ loja, comeco, aoFechar, aoMudar }: DoDialogo & { 
         {f.tem && (
           <>
             <Secao titulo="Onde tem câmera">
-              <p className={texto2}>Banheiro, vestiário e provador nunca têm. O Regem não guarda a imagem, o endereço da câmera nem a senha do gravador.</p>
+              <p className={texto2}>Banheiro, vestiário e provador nunca têm. O Regem não guarda o vídeo, o endereço da câmera nem a senha do gravador.</p>
               {f.cameras.map((c, i) => (
                 <UmaCamera key={c.chave} c={c} n={i + 1} todas={f.cameras} erro={erro} foco={i === 0 && (comeco === 'tem' || comeco === 'onde')} aoMudar={(campos) => naCamera(c.chave, campos)} aoTirar={() => tirarCamera(c.chave)} />
               ))}

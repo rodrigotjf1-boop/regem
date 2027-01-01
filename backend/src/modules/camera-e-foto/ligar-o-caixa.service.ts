@@ -1,14 +1,19 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
+import { chaveSegredosDisponivel } from '../../common/cifra-segredo';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { exigirOArquivo } from '../agenda-obrigacoes/arquivo-da-agenda';
 import { lojasVisiveis } from '../cozinha/cozinha.comum';
-import { aEquipeSabe, documentosQueValem } from '../dados-da-loja/cameras-lidas';
+import { aEquipeSabe, documentosQueValem, lerCameras } from '../dados-da-loja/cameras-lidas';
+import { lojaLigadaAoCliente } from '../integracao-api/validar-token-integracao';
 import { MidiaService, type UploadedFileLike } from '../midia/midia.service';
 import type { AjustesDoCaixaDto, CienciaDoCaixaDto } from './dto/caixa.dto';
+import { configuracaoDoRecorte } from './farol-recorte.cliente';
 import { anotarCaixa, conflito, exigirCaixa, exigirPresidente, instante, lerAjuste, linhas, naoAchei, naVez, pedidoUsado, recusar, RelogioDaPeca, type AjusteDaPeca, type Executor } from './foto.comum';
+import { avisoFalaDaCamera } from './recorte-do-caixa';
+import { lerGuarda } from './recortes.leitura';
 
 /** O que a equipe lê antes de a conferência começar. O presidente lê, muda o que quiser e publica. */
 export const AVISO_A_EQUIPE = {
@@ -20,11 +25,14 @@ export const AVISO_A_EQUIPE = {
     'O que é olhado',
     'A hora, o número do pedido, o valor e o que o próprio caixa explica: o pedido refeito, o item que passou para outra mesa, a reclamação do cliente, a impressora que parou.',
     '',
+    'A câmera do caixa',
+    'Na hora de um cancelamento que ninguém explicou, o presidente pode pedir a imagem da câmera, só da área do caixa. O rosto de todos é apagado dentro da loja, antes de a imagem sair. O vídeo continua no gravador da loja. Só o presidente abre a imagem.',
+    '',
     'O que não é feito',
-    'O Regem não diz quem estava no turno, não dá nota a ninguém e não usa imagem de câmera nesta conferência. Um turno que fugiu do comum não prova nada: antes de concluir, o presidente ouve a equipe.',
+    'O Regem não diz quem estava no turno, não reconhece ninguém e não dá nota a ninguém. Um turno que fugiu do comum não prova nada: antes de concluir, o presidente ouve a equipe.',
     '',
     'Por quanto tempo fica',
-    'Até 90 dias. Depois, só a contagem do mês.',
+    'Até 90 dias, com a imagem junto. Depois, só a contagem do mês.',
     '',
     'Se tiver dúvida, fale com o presidente da empresa.',
   ].join('\n'),
@@ -40,6 +48,16 @@ export interface CaixaLigadoNaTela {
   ciencia: { pronta: boolean; titulo: string | null; confirmaram: number; de: number; lojas: { nome: string; confirmaram: number; de: number }[] };
   impacto: { pronto: boolean; nome: string | null; em: string | null; url: string | null };
   faltam: number;
+  /** Por quantos dias o recorte do caso já explicado fica. */
+  guardaRecorteDias: number;
+  /** O que o recorte do balcão pede a mais. A conferência liga sem ele, e segue só com a hora. */
+  recorte: {
+    /** O aviso que a equipe confirma conta da câmera? */
+    avisoFala: boolean;
+    /** A chave da nuvem para guardar a imagem cifrada existe. É da DMS. */
+    chave: boolean;
+    lojas: { id: string; nome: string; placa: boolean; farol: boolean }[];
+  };
 }
 export interface AjustesDoCaixaNaTela extends CaixaLigadoNaTela {
   /** Os documentos publicados que valem em todas as lojas: um deles pode ser o aviso. */
@@ -79,7 +97,26 @@ export class LigarOCaixaService {
     if (!valeEmTodas) Object.assign(ciencia, { titulo: null, confirmaram: 0, de: 0, lojas: [] });
     ciencia.pronta = valeEmTodas && ciencia.confirmaram >= ciencia.de;
     const impacto = { pronto: a.impactoRef !== null, nome: a.impactoNome, em: a.impactoEm === null ? null : new Date(a.impactoEm).toISOString(), url: a.impactoRef };
-    return { ligado: a.caixaLigado, aPartirDe: a.aPartirDe, versao: a.versao, ciencia, impacto, faltam: Number(!ciencia.pronta) + Number(!impacto.pronto) };
+    return {
+      ligado: a.caixaLigado, aPartirDe: a.aPartirDe, versao: a.versao, ciencia, impacto, faltam: Number(!ciencia.pronta) + Number(!impacto.pronto), guardaRecorteDias: await lerGuarda(ex, u.tenantId),
+      recorte: await this.oRecorte(ex, u.tenantId, lojas, valeEmTodas ? a.cienciaDocumentoId : null),
+    };
+  }
+  /** A placa na área do caixa é a que a loja marcou em Dados e câmeras; a ligação com o Farol, a mesma régua da porta de integração (V75). */
+  private async oRecorte(ex: Executor, tenantId: string, lojas: readonly { id: string; nome: string }[], documentoId: string | null): Promise<CaixaLigadoNaTela['recorte']> {
+    const cameras = await lerCameras(ex, tenantId, lojas.map((l) => l.id));
+    const configurado = configuracaoDoRecorte() !== null;
+    const saida: CaixaLigadoNaTela['recorte'] = { avisoFala: false, chave: chaveSegredosDisponivel(), lojas: [] };
+    if (documentoId) {
+      const [d] = linhas(await ex.execute(sql`select conteudo->>'texto' as texto from documento_controlado where id = ${documentoId}::uuid and tenant_id = ${tenantId}::uuid`));
+      saida.avisoFala = !!d && avisoFalaDaCamera(d.texto ?? null);
+    }
+    for (const l of lojas) {
+      saida.lojas.push({
+        id: l.id, nome: l.nome, placa: !!cameras.get(l.id)?.placas.some((p) => p.lugar === 'caixa' && p.postaEm), farol: configurado && (await lojaLigadaAoCliente(ex, 'farol', l.id))?.tenantId === tenantId,
+      });
+    }
+    return saida;
   }
 
   async ler(u: AuthUser): Promise<AjustesDoCaixaNaTela> {
@@ -102,8 +139,9 @@ export class LigarOCaixaService {
     exigirPresidente(u);
     await naVez(this.db, 'caixa', u.tenantId, async (tx) => {
       const antes = await this.travado(tx, u.tenantId);
-      const novo = { ligado: d.ligado ?? antes.caixaLigado, aPartirDe: d.aPartirDe ?? antes.aPartirDe };
-      if (novo.ligado === antes.caixaLigado && novo.aPartirDe === antes.aPartirDe) return;
+      const guarda = await lerGuarda(tx, u.tenantId);
+      const novo = { ligado: d.ligado ?? antes.caixaLigado, aPartirDe: d.aPartirDe ?? antes.aPartirDe, guardaRecorteDias: d.guardaRecorteDias ?? guarda };
+      if (novo.ligado === antes.caixaLigado && novo.aPartirDe === antes.aPartirDe && novo.guardaRecorteDias === guarda) return;
       if (antes.versao !== d.versao) throw conflito('Os ajustes mudaram depois que você abriu. Nada foi gravado: confira de novo.', 'MUDOU', { ajustes: await this.situacao(tx, u, antes) });
       const liga = novo.ligado && !antes.caixaLigado;
       if (liga) {
@@ -113,7 +151,11 @@ export class LigarOCaixaService {
       await tx.execute(sql`
         update camera_foto_ajuste set caixa_ligado = ${novo.ligado}, caixa_ligado_em = ${liga ? instante(this.relogio.agora()) : sql`caixa_ligado_em`}, a_partir_de = ${novo.aPartirDe}, versao = versao + 1,
                updated_at = clock_timestamp() where tenant_id = ${u.tenantId}::uuid`);
-      await anotarCaixa(this.auditoria, tx, u, liga ? 'ligou' : !novo.ligado && antes.caixaLigado ? 'desligou' : 'ajustes', { ligado: novo.ligado, aPartirDe: novo.aPartirDe }, {
+      if (novo.guardaRecorteDias !== guarda)
+        await tx.execute(sql`
+          insert into caixa_recorte_ajuste (tenant_id, guarda_dias) values (${u.tenantId}::uuid, ${novo.guardaRecorteDias})
+          on conflict (tenant_id) do update set guarda_dias = excluded.guarda_dias, updated_at = clock_timestamp()`);
+      await anotarCaixa(this.auditoria, tx, u, liga ? 'ligou' : !novo.ligado && antes.caixaLigado ? 'desligou' : 'ajustes', novo, {
         unidadeId: null, tipo: 'camera_foto_ajuste', id: u.tenantId,
       });
     });

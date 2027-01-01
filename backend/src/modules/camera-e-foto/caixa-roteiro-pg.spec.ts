@@ -1,7 +1,7 @@
 // O QUE O SERVIDOR RESPONDE NO CAIXA, para o roteiro de tela (`frontend/roteiros/caixa-conferido.mjs`) e para o `check:caixa-conferido`: os casos do
 // desenho (`mockups/regem-camera-e-foto.html`) refeitos venda por venda no banco, o que o presidente anota, o antes de ligar e uma loja com nomes e
-// valores compridos. Cada chamada fica em `caixa-conferido-respostas.json`; em toda rodada esta spec confere que os campos guardados continuam os de
-// agora (V47, ERR-1919). Para gravar de novo: GRAVAR_RESPOSTAS=1 com TEST_PG_URL.
+// valores compridos; e o recorte do balcão e as câmeras, com o Farol de mentira do contrato. Cada chamada fica em `caixa-conferido-respostas.json`; em
+// toda rodada esta spec confere que os campos guardados continuam os de agora (V47, ERR-1919). Para gravar de novo: GRAVAR_RESPOSTAS=1 com TEST_PG_URL.
 //
 // O relógio do Regem termina em 12/07/2027, 10:00, e o roteiro para o do navegador no mesmo instante.
 import { randomUUID } from 'node:crypto';
@@ -9,6 +9,7 @@ import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec
 import { recusaPelaPorta as recusa } from '../regras-do-salao/banco-do-salao.teste-spec';
 import { AGORA, BancoDaFoto, SO_O_RELOGIO, URL_PG, type LojaDoTeste, type QuemMexe } from './banco-da-foto.teste-spec';
 import { naLoja, OCaixa, RELATORIO, type TurnoDoTeste } from './o-caixa.teste-spec';
+import { FAROL_DO_TESTE, umaCamera } from './o-farol.teste-spec';
 import { doPrototipoDaFoto } from './prototipo-da-foto.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -17,6 +18,7 @@ const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('caixa-roteiro-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(120_000);
 
+const AMBIENTE = { CAIXA_CONFERIDO: '1', SEGREDOS_CHAVE: Buffer.alloc(32, 7).toString('base64'), ...FAROL_DO_TESTE };
 const D = doPrototipoDaFoto();
 /** O desconto ficou fora desta fase: a loja não registra por que deu. */
 const CASOS = D.casos.filter((c) => c.t !== 'desconto');
@@ -29,7 +31,7 @@ descrever('as respostas que o roteiro do caixa usa (Postgres)', () => {
   const banco = new BancoDaFoto();
   const tela = new OCaixa(banco);
   const { T } = banco;
-  const antes = process.env.CAIXA_CONFERIDO;
+  const antes = Object.fromEntries(Object.keys(AMBIENTE).map((k) => [k, process.env[k]]));
   const guardar = URL_PG ? respostasDoRoteiro('caixa-conferido-respostas.json') : () => undefined;
   let quem: QuemMexe;
   const caixas = new Map<string, string>();
@@ -40,18 +42,21 @@ descrever('as respostas que o roteiro do caixa usa (Postgres)', () => {
   });
   afterAll(async () => {
     jest.useRealTimers();
-    if (antes === undefined) delete process.env.CAIXA_CONFERIDO;
-    else process.env.CAIXA_CONFERIDO = antes;
+    for (const [k, v] of Object.entries(antes)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
     await banco.desmontar();
   });
   beforeEach(async () => {
-    process.env.CAIXA_CONFERIDO = '1';
+    Object.assign(process.env, AMBIENTE);
     await banco.limpar();
     tela.limpar();
     caixas.clear();
     quem = await banco.quemMexe();
     tela.noCaixa = quem.cozinheira.colaboradorId;
   });
+  afterEach(() => expect(tela.farol.foraDoContrato).toEqual([]));
   const p = () => quem.presidente;
 
   const caixaDe = async (loja: LojaDoTeste, nome: string): Promise<string> => {
@@ -90,15 +95,24 @@ descrever('as respostas que o roteiro do caixa usa (Postgres)', () => {
   const aberto = async (turno: TurnoDoTeste, tipo: 'cancela' | 'sangria' = 'cancela'): Promise<any> => tela.caso(p(), (await tela.doTurno(turno, tipo)).id);
   /** As duas partes prontas, com nove pessoas na equipe. */
   const tudoPronto = async (leram = 9): Promise<string> => {
-    const aviso = await tela.documento('A conferência do caixa');
+    const aviso = await tela.documento('A conferência do caixa', { conteudo: JSON.stringify({ texto: 'O presidente pode pedir a imagem da câmera, só da área do caixa, com o rosto apagado.' }) });
     const equipe = tela.aEquipe(quem).map((u) => u.colaboradorId as string);
     for (let i = equipe.length; i < 9; i++) equipe.push(await banco.pessoa(T, `Pessoa ${i}`, i % 2 ? banco.norte : banco.centro));
     for (const c of equipe.slice(0, leram)) await tela.leu(c, aviso);
     return aviso;
   };
+  /** O que o recorte pede a mais: a placa nas duas lojas, a empresa ligada ao Farol e o que cada loja contou das câmeras. */
+  const comOFarol = async (): Promise<void> => {
+    for (const l of [banco.centro, banco.norte]) {
+      await tela.placa(l);
+      await tela.respondeu(l);
+    }
+    await tela.ligadaAoFarol(null);
+  };
 
   it('a loja do desenho: os casos, o que o caixa explica, o que você disse e os 30 dias', async () => {
     await tela.ligada({ ciencia_documento_id: await tudoPronto() });
+    await comOFarol();
     await tela.tipoDeSangria();
     const semcam = await viver(doDesenho('semcam'));
     tela.em(naLoja('2027-07-03', '09:00'));
@@ -150,6 +164,7 @@ descrever('as respostas que o roteiro do caixa usa (Postgres)', () => {
     guardar('aba · depois de explicar', await tela.aba(p()));
     const ligado = await tela.ajustes(p());
     guardar('ajustes · de seis em diante', await tela.porta.mudarAjustes(p(), { versao: ligado.versao, aPartirDe: 6 }));
+    guardar('ajustes · o recorte por 60 dias', { ...(await tela.ajustes(p())), guardaRecorteDias: 60 });
     guardar('ajustes · desligado', await tela.porta.mudarAjustes(p(), { versao: ligado.versao + 1, ligado: false }));
     guardar('aba · desligada, com casos', await tela.aba(p()));
   });
@@ -213,6 +228,122 @@ descrever('as respostas que o roteiro do caixa usa (Postgres)', () => {
     const comDocumentos = await tela.ajustes(p());
     guardar('ajustes · com documentos para escolher', comDocumentos);
     guardar('ajustes · documento escolhido', await tela.porta.ciencia(p(), { versao: comDocumentos.versao, documentoId: comDocumentos.documentos[0].id }));
+  });
+
+  it('o recorte do balcão: pede, espera, vê e abre; o que falta antes de pedir, e por que ele não veio', async () => {
+    await tela.ligada({ ciencia_documento_id: await tudoPronto() });
+    await comOFarol();
+    const turno = await viver(doDesenho('cancela'));
+    await tela.volta();
+    let c = await aberto(turno);
+    const as = (h: string): string => c.faltam.find((l: any) => l.hora === h).id;
+    expect(c.faltam.map((l: any) => l.hora)).toEqual(['23:27', '23:46']);
+    guardar('recorte · aba', await tela.aba(p()));
+    guardar('recorte · caso', c);
+    tela.farol.demora = 1;
+    const esperando = await tela.pedir(p(), c.id, as('23:46'));
+    guardar('recorte · esperando', esperando);
+    const pronto = await tela.recorte(p(), c.id, as('23:46'));
+    guardar('recorte · pronto', pronto);
+    expect([esperando.situacao, pronto.situacao]).toEqual(['pedido', 'pronto']);
+    await tela.imagem(p(), c.id, as('23:46'));
+    c = await aberto(turno);
+    guardar('recorte · caso com ele', c);
+    guardar('recorte · caso explicado', await tela.explicar(p(), c, c.faltam.map((l: any) => l.id)));
+
+    // O mesmo caso sem nada explicado, e cada motivo de não vir.
+    const deNovo = async (): Promise<void> => {
+      await banco.q('delete from caixa_recorte');
+      await banco.q(
+        `update caixa_caso set conversa = null, fechado_em = null, versao = 1, linhas = (select jsonb_agg(l || '{"dita": null}'::jsonb order by n) from jsonb_array_elements(linhas) with ordinality as x(l, n))`,
+      );
+      c = await aberto(turno);
+    };
+    const pedeEVe = async (): Promise<any> => {
+      await deNovo();
+      await tela.pedir(p(), c.id, as('23:46'));
+      return tela.recorte(p(), c.id, as('23:46'));
+    };
+    Object.assign(tela.farol, { demora: 1, relogioS: 10 });
+    guardar('recorte · relógio certo', await pedeEVe());
+    tela.farol.relogioS = null;
+    guardar('recorte · relógio que ninguém mediu', await pedeEVe());
+    tela.farol.semRecorte = 'sem_imagem_na_hora';
+    guardar('recorte · não gravou nessa hora', await pedeEVe());
+    guardar('recorte · caso que não gravou', await aberto(turno));
+    tela.farol.semRecorte = 'programa_desligado';
+    guardar('recorte · programa desligado', await pedeEVe());
+    Object.assign(tela.farol, { semRecorte: null, velho: true });
+    guardar('recorte · farol de antes', await pedeEVe());
+    Object.assign(tela.farol, { velho: false, camera: { nome: 'Balcão da entrada principal, do lado da vitrine de doces e da estufa', canal: 104 }, relogioS: -45_240 });
+    guardar('recorte · nome comprido', await pedeEVe());
+
+    // A câmera do caixa já estava parada naquela hora, e o que falta antes de pedir.
+    await deNovo();
+    tela.farol.cameras = [umaCamera({ imagem: 'sem', sem_imagem_desde: naLoja('2027-07-10', '22:00'), quedas: [naLoja('2027-07-10', '22:00')] })];
+    await tela.asCameras(p(), banco.centro.id);
+    guardar('recorte · caso com a câmera parada', await aberto(turno));
+    await banco.q('delete from camera_leitura');
+    await banco.q('delete from integracao_token_loja where tenant_id = $1', [T]);
+    guardar('recorte · caso sem o Farol', await aberto(turno));
+    guardar('recorte · aba sem o Farol', await tela.aba(p()));
+    await banco.q('delete from dados_camera_placa where tenant_id = $1', [T]);
+    await banco.q(`update documento_controlado set conteudo = '{"texto": "O que a equipe lê."}' where tenant_id = $1`, [T]);
+    guardar('recorte · caso sem a placa', await aberto(turno));
+    guardar('recorte · aba sem a placa', await tela.aba(p()));
+    guardar('recusa · falta para o recorte', await recusa(() => tela.pedir(p(), c.id, as('23:46'))));
+  });
+
+  it('as câmeras que o Farol vê: o que pede você, tudo certo, o gerente, e o Farol que não respondeu', async () => {
+    await comOFarol();
+    await banco.q(`delete from dados_camera_placa where tenant_id = $1 and unidade_id = $2`, [T, banco.centro.id]);
+    const em = (dia: string, hora: string): string => new Date(naLoja(dia, hora)).toISOString();
+    const certo = { adiantado_s: 12, medido_em: em('2027-07-12', '09:40') };
+    const viva = { vista_em: em('2027-07-12', '09:59'), relogio: certo };
+    const ver = async (u = p(), loja: string | undefined = banco.centro.id): Promise<any> => {
+      tela.passam(2);
+      return tela.asCameras(u, loja);
+    };
+    const ESTOQUE = umaCamera({
+      nome: 'Estoque', canal: 6, caixas: [], confere: [], imagem: 'sem', sem_imagem_desde: em('2027-07-12', '01:00'), vista_em: em('2027-07-12', '00:59'), relogio: null,
+      quedas: [em('2027-07-12', '01:00'), em('2027-07-10', '01:00'), em('2027-07-08', '01:00')],
+    });
+    const AS_DO_CENTRO = [
+      umaCamera({ nome: 'Salão', canal: 1, caixas: [], confere: ['Mesa esperando há muito tempo'], ...viva }), umaCamera({ nome: 'Balcão', canal: 2, confere: ['Caixa sem ninguém'], ...viva, relogio: { ...certo, adiantado_s: 240 } }),
+      umaCamera({ nome: 'Caixa do delivery', canal: 3, caixas: ['Caixa 3'], confere: [], ...viva }), umaCamera({ nome: 'Cozinha', canal: 4, caixas: [], confere: ['Touca e avental', 'Chão molhado'], ...viva }), ESTOQUE,
+      umaCamera({ nome: 'Fundos', canal: 7, caixas: [], confere: [], imagem: 'nao_sei', vista_em: null, relogio: null }),
+    ];
+    tela.farol.cameras = AS_DO_CENTRO;
+    const tudo = await ver();
+    expect(tudo.cameras.map((c: any) => c.situacao)).toEqual(['parada', 'relogio', 'placa', 'nao_sei', 'ok', 'ok']);
+    guardar('cameras · o que pede você', tudo);
+    guardar('cameras · do gerente', await ver(quem.gerente, undefined));
+    const { id, titulo } = tudo.cameras[0].manutencao;
+    await banco.novo('pedido_manutencao', { id, tenant_id: T, unidade_id: banco.centro.id, titulo });
+    guardar('cameras · conserto pedido', await ver());
+    await tela.placa(banco.centro);
+    tela.farol.cameras = AS_DO_CENTRO.slice(0, 4).map((c) => ({ ...c, relogio: certo }));
+    guardar('cameras · tudo certo', await ver());
+    tela.farol.programa = { ...tela.farol.programa, ligado: false, visto_em: em('2027-07-12', '08:10') };
+    guardar('cameras · programa desligado', await ver());
+    tela.farol.fora = true;
+    guardar('cameras · a leitura de antes', await ver());
+    guardar('cameras · o Farol não respondeu', await ver(p(), banco.norte.id));
+    Object.assign(tela.farol, { fora: false, velho: true });
+    await banco.q('delete from camera_leitura');
+    guardar('cameras · o Farol de antes', await ver());
+    Object.assign(tela.farol, { velho: false, cameras: [] });
+    guardar('cameras · nenhuma', await ver());
+    await banco.q('delete from integracao_token_loja where tenant_id = $1', [T]);
+    guardar('cameras · sem ligação', await ver());
+    guardar('cameras · sem ligação, do gerente', await ver(quem.gerente, undefined));
+    await tela.ligadaAoFarol(null);
+    const COMPRIDA = 'Balcão da entrada principal, do lado da vitrine de doces e da estufa de salgados';
+    tela.farol.cameras = [
+      umaCamera({ ...ESTOQUE, nome: COMPRIDA, canal: 104, confere: ['Uma regra de nome bem comprido, que a loja escreveu com todas as palavras', 'Outra regra, também comprida, da mesma câmera'] }),
+      umaCamera({ nome: `${COMPRIDA}, 2`, canal: 105, ...viva, relogio: { ...certo, adiantado_s: -45_240 } }),
+    ];
+    guardar('cameras · nomes compridos', await ver());
   });
 
   it('nomes e valores compridos: o que mais aperta a tela', async () => {

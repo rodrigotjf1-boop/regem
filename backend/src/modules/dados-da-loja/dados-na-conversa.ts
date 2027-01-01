@@ -32,7 +32,7 @@ export const COMO_FALAR = {
     'Fale pelo número do pedido, sem o nome da pessoa e sem dizer se ela tem cadastro. Apagar, corrigir e entregar a cópia são só na tela, com o PIN do presidente: dado de pessoa não vai por conversa, para ninguém. Diga esse motivo e o que falta.',
   gravacao: 'A gravação não vai para quem pediu, porque aparecem outras pessoas. Ela só sai para a polícia ou a Justiça, com o pedido na mão. O caminho para a pessoa é fazer o boletim de ocorrência.',
   daGerencia: 'O nome da pessoa está na tela, só para quem vai atender. O resto do pedido é com o presidente.',
-  cameras: 'O Regem não vê nem guarda imagem de câmera: isto é o que a loja contou. Quem vê as imagens está na tela, pelo nome.',
+  cameras: 'O Regem não vê nem guarda o vídeo das câmeras: isto é o que a loja contou. Quem vê as imagens está na tela, pelo nome.',
   vazou: 'Nunca diminua o que aconteceu, e nunca diga se precisa ou não precisa avisar alguém: mostre o que o Regem sabe e os dias. Quem decide é o presidente, com o advogado.',
   vazouDaGerencia: 'Fale só dos passos. Os prazos e a decisão de avisar são com o presidente.',
   copia: 'Diga loja por loja. A cópia boa é a que foi feita e conferida; a parada precisa de alguém hoje.',

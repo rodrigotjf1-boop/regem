@@ -7,7 +7,7 @@ import { ehPdf, novaFoto } from '@/components/vencimentos/leitor/fotos';
 import { Campo, ligado } from './pecas';
 
 // A FOTO OU O PAPEL QUE VAI JUNTO de uma ação dos dados: o pedido assinado de quem levou a gravação, a câmera virada, a placa na parede. Opcional em
-// todas: sem ela, a ação vale do mesmo jeito. O Regem não recebe vídeo nem imagem de câmera.
+// todas: sem ela, a ação vale do mesmo jeito. Não é por aqui que entra imagem de câmera.
 
 /** O limite do servidor. */
 const LIMITE = 5 * 1024 * 1024;
