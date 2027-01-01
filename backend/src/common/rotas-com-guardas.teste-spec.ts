@@ -43,7 +43,7 @@ export function rotasComGuardas(
         for (const pre of prefixos) {
           for (const c of Array.isArray(caminho) ? caminho : [caminho]) {
             const semPrefixo = semBarra(juntar(pre, c));
-            const fica = foraDoPrefixo.some((r) => semBarra(r.path) === semPrefixo && (r.method === valor || r.method === RequestMethod.ALL));
+            const fica = foraDoPrefixo.some((r) => semBarra(juntar(r.path)) === semPrefixo && (r.method === valor || r.method === RequestMethod.ALL));
             rotas.set(`${metodo} ${juntar(fica ? '' : prefixo, pre, c)}`, [...daClasse, ...doMetodo]);
           }
         }

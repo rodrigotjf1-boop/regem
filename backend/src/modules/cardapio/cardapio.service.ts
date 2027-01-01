@@ -74,6 +74,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { FRASE_DE_CAUTELA_MAX, alergenosParaOCardapio, fraseDeCautela, selosSemContradicao } from '../../common/alergenos';
 import { ASTERISCO, avisosParaOCardapio } from '../../common/avisos-do-prato';
 import { lerAlergenosDoCardapio } from './alergenos-do-cardapio';
+import { foraDosAssistentes } from '../assistentes-de-ia/leem';
 import { categoriasExtrasDosProdutos, ondeApareceAgora } from '../produto/categorias-extras';
 import { documentoUtilizavel } from '../fiscal/destinatario';
 import { cnpjComLetras } from '../../common/cnpj';
@@ -3244,6 +3245,14 @@ export class CardapioService {
       this.logger.warn(`evento sazonal do cardápio ignorado (tenant ${cfg?.tenantId}): ${e?.message ?? e}`);
       return null;
     }
+  }
+
+  /** A loja tirou este cardápio dos assistentes de IA (mig 655)? Sem conseguir ler, a página segue como sempre: nunca cai por causa disso. */
+  foraDosAssistentes(token: string): Promise<boolean> {
+    return foraDosAssistentes(this.db, token).catch((e) => {
+      this.logger.warn(`menu: a chave dos assistentes não foi lida (${e?.code ?? e?.cause?.code ?? 'sem código'}); a página segue como sempre`);
+      return false;
+    });
   }
 
   async menu(token: string, previaEvento?: string, mesa?: string) {

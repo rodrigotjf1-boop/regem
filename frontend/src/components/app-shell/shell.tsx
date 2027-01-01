@@ -249,6 +249,8 @@ const NAV: NavNode[] = [
       { href: '/config/acessos', label: 'Acessos & perfis', icon: ShieldCheck, perm: 'acessos' },
       // Quem lê os dados das lojas com a autorização do presidente (Liame…): ver e revogar.
       { href: '/integracoes', label: 'Aplicativos conectados', icon: Plug, perm: 'loja', soPres: true, soNuvem: true },
+      // O do gerente, que só pede a ligação da IA dele: a marca só vem para ele, e com a porta aberta.
+      { href: '/integracoes', label: 'Aplicativos conectados', icon: Plug, soGestao: true, soNuvem: true, soLigado: 'ia_do_dono' },
       // Quem pediu os dados, com o prazo (mig 624). O gerente entra só na parte dele, que o servidor separa; fica na nuvem.
       { href: '/dados-da-loja', label: 'Dados e câmeras', icon: Cctv, soGestao: true, soNuvem: true },
       { href: '/servidor', label: 'Servidor local', icon: HardDrive, perm: 'servidor' },

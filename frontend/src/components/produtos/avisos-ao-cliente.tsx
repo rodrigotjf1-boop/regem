@@ -122,7 +122,11 @@ function Lista({ d, aoAbrir, children }: { d: AvisosDoCardapio | null; aoAbrir: 
   const [busca, setBusca] = useState('');
   const [alergeno, setAlergeno] = useState('');
   const [origem, setOrigem] = useState('');
-  const [situacao, setSituacao] = useState<SituacaoDoAviso | ''>('');
+  // Quem vem de outra tela completar os pratos chega neles: `?aba=avisos&situacao=sem`. Esta parte só é desenhada no navegador.
+  const [situacao, setSituacao] = useState<SituacaoDoAviso | ''>(() => {
+    const pedida = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('situacao');
+    return SITUACOES_DOS_AVISOS.find((s) => s.id === pedida)?.id ?? '';
+  });
 
   const produtos = d?.produtos ?? [];
   const achados = produtos.filter((p) => casaComABusca(p, busca) && (!alergeno || temAlergeno(p, alergeno)) && (!origem || p.origem === origem));

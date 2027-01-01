@@ -56,7 +56,12 @@ export type CardapioPublico = {
   diasEspeciais?: { proximos?: DiaEspecial[] | null } | null;
   categorias?: Categoria[] | null;
   produtos?: Produto[] | null;
+  /** A loja tirou o cardápio dos assistentes (mig 655): a página sai das buscas e perde os dados schema.org. Só vem quando é `true`. */
+  foraDosAssistentes?: Valor;
 };
+
+/** Os assistentes leem este cardápio? Sem a resposta, sim: é como sempre foi. */
+export const lidoPelosAssistentes = (m: CardapioPublico): boolean => m.foraDosAssistentes !== true;
 
 const DIAS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 

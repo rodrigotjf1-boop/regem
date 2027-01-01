@@ -141,7 +141,7 @@ export type Recusa = { titulo: string; texto: string | null };
  * Manda uma decisão e trata cada resposta do servidor de um jeito só: era do PIN, o que a tela mostrava já é outro, ou a resposta não chegou. O
  * PIN se apaga depois de cada tentativa.
  */
-export function useDecisao({ p, aoReler }: { p?: PinAberto; aoReler: () => void }) {
+export function useDecisao({ p, aoReler, pedeReler = PEDE_RELER }: { p?: PinAberto; aoReler: () => void; /** Os códigos com que o servidor diz que a tela está velha. */ pedeReler?: ReadonlySet<string> }) {
   const [indo, setIndo] = useState(false);
   const [recusa, setRecusa] = useState<Recusa | null>(null);
   const ocupado = useRef(false);
@@ -158,7 +158,7 @@ export function useDecisao({ p, aoReler }: { p?: PinAberto; aoReler: () => void 
     } catch (e) {
       if (p?.tratarErro(e)) return;
       if (e instanceof ApiError && antes?.(e)) return;
-      if (e instanceof ApiError && e.code && PEDE_RELER.has(e.code)) {
+      if (e instanceof ApiError && e.code && pedeReler.has(e.code)) {
         toast.error(handleApiError(e, falha), 9000);
         aoReler();
         return;

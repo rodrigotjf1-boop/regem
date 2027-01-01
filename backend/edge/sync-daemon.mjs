@@ -4381,6 +4381,16 @@ const SO_NUVEM = new Set([
   'mister_autorizacao_oferta',
   'mister_autorizacao_ajuste',
   'atendente_cancela_dia',
+  // A loja nos assistentes de IA e o Regem na IA do dono (mig 655): quem chegou por um assistente, o que o gerente pediu, e a porta de consulta,
+  // que só existe na nuvem.
+  'assistente_chegada',
+  'assistente_vitrine',
+  'assistente_pedido',
+  'ia_dono_ajuste',
+  'ia_dono_ligacao',
+  'ia_dono_codigo',
+  'ia_dono_token',
+  'ia_dono_consulta',
   // Os documentos por foto do Mister (mig 439, @cloud-only): o boleto ou a conta que chegou pelo WhatsApp do Mister, o
   // que foi lido e a conta a pagar criada. Quem lê e lança é a nuvem (a conta a pagar desce pelo sync de sempre).
   'mister_documento',

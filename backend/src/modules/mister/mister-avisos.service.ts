@@ -183,6 +183,8 @@ import { campanhasPodeIrA, TIPOS_DAS_CAMPANHAS } from './mister-avisos-campanhas
 import { situacoesDasCampanhasNaVolta } from './mister-avisos-campanhas.leitura';
 import { autorizacoesPodeIrA, TIPOS_DAS_AUTORIZACOES } from './autorizacoes/aviso';
 import { situacoesDasAutorizacoes } from './autorizacoes/aviso.leitura';
+import { iasPodeIrA, TIPOS_DAS_IAS } from '../ia-do-dono/aviso';
+import { situacoesDasIas } from '../ia-do-dono/aviso.leitura';
 import { ehAvisoDasVagas, esteEDaGerencia, TIPOS_DAS_VAGAS, vagasPodeIrA } from './mister-avisos-vagas';
 import { situacoesDasVagasNaVolta } from './mister-avisos-vagas.leitura';
 import { botoesDeCampanhaEVaga, campanhasEVagasPelaConexao, ehDeCampanhaOuDeVaga, saiuDosAvisosDeCampanhaEVaga } from './mister-toques-campanhas-vagas';
@@ -354,6 +356,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DAS_CAMPANHAS,
   // A autorização que parou sozinha (AG12): quem a deu de novo assinou com o PIN.
   ...TIPOS_DAS_AUTORIZACOES,
+  // A IA ligada (VI3): quem religou, renovou ou desligou já sabe.
+  ...TIPOS_DAS_IAS,
   // Vagas em ordem (CV5): as fichas respondidas e a entrevista marcada, também.
   ...TIPOS_DAS_VAGAS,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
@@ -728,7 +732,7 @@ export class MisterAvisosService implements OnModuleInit {
     // Regras do salão e treino da equipe (ST5): ao gerente, só com Checklist & registros no perfil de agora.
     if (ehAvisoDoSalao(a.tipo) && !salaoPodeIrA(a, await this.perfilDeAgora(a.tenantId, v!.colaboradorId))) return false;
     // Campanhas com teto (CV1): o teto, também.
-    if (!campanhasPodeIrA(a, v!.nivel) || !autorizacoesPodeIrA(a, v!.nivel)) return false;
+    if (!campanhasPodeIrA(a, v!.nivel) || !autorizacoesPodeIrA(a, v!.nivel) || !iasPodeIrA(a, v!.nivel)) return false;
     // Vagas em ordem (CV5): o nome de quem mandou a ficha, só a quem ainda vê Candidatos.
     if (!vagasPodeIrA(a, v!.nivel) || (ehAvisoDasVagas(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'candidatos')))) return false;
     // Quando o fiscal chega (QF1 e QF2), também.
@@ -1346,6 +1350,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 33) O que o Mister pode fazer sem perguntar (AG12; protótipo `regem-mister-autorizacoes.html`): a autorização que parou sozinha. Só com
     //     `MISTER_AUTORIZACOES` ligada; a leitura que falha não fecha o que está aberto.
     fora.push(...(await situacoesDasAutorizacoes(this.db, soEmpresas, agora)));
+    // 34) A IA do dono ligada ao Regem (VI3; protótipo `regem-ia-do-dono.html`): a que parou sozinha e a que vence em 7 dias. Só com `IA_DO_DONO` ligada;
+    //     a leitura que falha não fecha o que está aberto.
+    fora.push(...(await situacoesDasIas(this.db, soEmpresas, agora)));
     return fora;
   }
 
@@ -2792,6 +2799,8 @@ export class MisterAvisosService implements OnModuleInit {
         ...TIPOS_DAS_CAMPANHAS,
         // As autorizações (AG12): também — quem assina é só ele.
         ...TIPOS_DAS_AUTORIZACOES,
+        // A IA ligada (VI3): também — quem liga e renova é só ele.
+        ...TIPOS_DAS_IAS,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
         ...TIPOS_DO_GOVERNO,
         // Quando o fiscal chega (QF1 e QF2): também, que é só dele.
@@ -2941,6 +2950,7 @@ export class MisterAvisosService implements OnModuleInit {
       salaoPodeIrA(a, l) &&
       campanhasPodeIrA(a, l.nivel) &&
       autorizacoesPodeIrA(a, l.nivel) &&
+      iasPodeIrA(a, l.nivel) &&
       vagasPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel) &&
       cozinhaPodeIrA(a, l);

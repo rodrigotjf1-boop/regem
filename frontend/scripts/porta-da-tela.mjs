@@ -12,7 +12,8 @@ const aqui = dirname(fileURLToPath(import.meta.url));
 export const front = join(aqui, '..', 'src');
 export const modulos = join(aqui, '..', '..', 'backend', 'src', 'modules');
 
-export const ler = (arquivo) => readFileSync(arquivo, 'utf8');
+/** O arquivo com as quebras de linha do repositório: a cópia do Windows troca cada uma por duas letras. */
+export const ler = (arquivo) => readFileSync(arquivo, 'utf8').replace(/\r\n/g, '\n');
 const fonteDe = (arquivo) => ts.createSourceFile(arquivo, ler(arquivo), ts.ScriptTarget.ES2022, true);
 /** As respostas de verdade que um roteiro usa (`backend/src/common/respostas-do-roteiro.teste-spec.ts`). */
 export const respostasGravadas = (arquivo) => JSON.parse(ler(join(aqui, '..', 'roteiros', arquivo)));
@@ -70,6 +71,11 @@ export function comparador(arquivo) {
     if (tipo.flags & F.String) return typeof valor === 'string' ? [] : errado('um texto');
     if (tipo.flags & F.Number) return typeof valor === 'number' ? [] : errado('um número');
     if (tc.isArrayType(tipo)) return Array.isArray(valor) ? valor.flatMap((v, i) => diferencas(v, tc.getTypeArguments(tipo)[0], `${onde}[${i}]`)) : errado('uma lista');
+    // `[string, string]`: o mesmo número de itens, cada um do tipo do lugar dele.
+    if (tc.isTupleType(tipo)) {
+      const itens = tc.getTypeArguments(tipo);
+      return Array.isArray(valor) && valor.length === itens.length ? valor.flatMap((v, i) => diferencas(v, itens[i], `${onde}[${i}]`)) : errado(`${itens.length} itens`);
+    }
     if (!(tipo.flags & (F.Object | F.Intersection))) return valor === undefined ? [] : errado(tc.typeToString(tipo));
     if (typeof valor !== 'object' || valor === null || Array.isArray(valor)) return errado('um objeto');
     // `Record<string, …>`: qualquer nome serve, e cada valor é do tipo dele.
@@ -137,6 +143,28 @@ export const api = { get: pedir('GET'), post: pedir('POST'), put: pedir('PUT'), 
   };
 }
 
+/** Arquivos do servidor feitos só de contas, compilados para rodar aqui. `noLugar`: o texto que fica no lugar de cada import que roda. */
+export function moduloDoServidor() {
+  const tmp = mkdtempSync(join(tmpdir(), 'porta-da-tela-servidor-'));
+  let n = 0;
+  return {
+    abrir: (arquivo, noLugar = {}) => {
+      let { outputText } = ts.transpileModule(ler(arquivo), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } });
+      for (const [caminho, texto] of Object.entries(noLugar)) {
+        const nome = `peca-${++n}.mjs`;
+        writeFileSync(join(tmp, nome), texto);
+        outputText = outputText.replace(`from '${caminho}'`, `from './${nome}'`);
+      }
+      const soltos = [...outputText.matchAll(/from ['"](\.\.?\/(?!peca-)[^'"]+)['"]/g)].map(([, x]) => x);
+      assert.deepEqual(soltos, [], `${arquivo}: imports sem o que pôr no lugar`);
+      const saida = join(tmp, `modulo-${++n}.mjs`);
+      writeFileSync(saida, outputText);
+      return import(pathToFileURL(saida).href);
+    },
+    fim: () => rmSync(tmp, { recursive: true, force: true }),
+  };
+}
+
 /** Os tipos `[os nomes, o tipo, como abrir]` contra as respostas gravadas. Devolve quantas comparou e as que ninguém disse de que tipo são. */
 export function compararComOsTipos(respostas, tipos, comparar) {
   let comparadas = 0;
@@ -181,7 +209,7 @@ export async function conferirAsChamadas({ casos, rotas, dtos, cliente, nomeDoCl
       continue;
     }
     const campos = typeof classe === 'string' ? { ...dtos[classe], ...(extras[classe] ?? {}) } : classe;
-    const mandados = consulta ? [...new URLSearchParams(consulta).keys()] : Object.keys(corpo);
+    const mandados = consulta ? [...new URLSearchParams(consulta).keys()] : Object.keys(corpo ?? {});
     const obrigatorios = Object.keys(campos).filter((k) => campos[k]);
     assert.deepEqual(ordenada(mandados), ordenada([...obrigatorios, ...opcionais]), `${rota}: os campos que vão e os da porta`);
     for (const k of opcionais) assert.equal(campos[k], false, `${rota}: ${k} é opcional`);
@@ -220,6 +248,7 @@ const desligamento = () => doFront('components', 'pessoas', 'desligamento-card.t
 /** Cada caminho de menu que os textos dos prazos e da gorjeta citam, e a prova de que ele existe com esse nome (V65). */
 const ONDE = {
   'Cadastros › Cardápio': () => temNoMenu('Cadastros') && />Cardápio<\/h3>/.test(doFront('components', 'cadastros', 'cadastros-hub.tsx')),
+  'Cadastros › Cardápio › Avisos ao cliente': () => temNoMenu('Cadastros') && doFront('app', 'produtos', 'page.tsx').includes("['avisos', 'Avisos ao cliente']"),
   'Cadastros › Colaboradores': () => menu().includes("'Cadastros'") && doFront('components', 'cadastros', 'build-secoes.ts').includes("titulo: 'Colaboradores'"),
   'Pessoas › Prazos e sindicato': () => temNoMenu('Prazos e sindicato'),
   'Pessoas › Prazos e sindicato › Gorjeta': () => temNoMenu('Prazos e sindicato') && /\{ key: 'gorjeta', label: 'Gorjeta' \}/.test(doFront('app', 'prazos-pessoas', 'page.tsx')),
@@ -240,8 +269,13 @@ const ONDE = {
   'Delivery › Marketing › Automáticas': () => temNoMenu('Marketing') && doFront('app', 'marketing', 'page.tsx').includes('Automáticas <span'),
   'Delivery › Gestão do catálogo': () => temNoMenu('Gestão do catálogo'),
   'Delivery › Configurações › Atendimento': () => temNoMenu('Configurações') && doFront('components', 'delivery', 'config-panel.tsx').includes("{ k: 'atendimento', label: 'Atendimento' }"),
+  'Delivery › Avaliações': () => temNoMenu('Avaliações'),
+  'Delivery › Clientes': () => temNoMenu('Clientes'),
+  'Delivery › Configurações › Horários': () => temNoMenu('Configurações') && doFront('components', 'delivery', 'config-panel.tsx').includes("{ k: 'horarios', label: 'Horários' }"),
+  'Delivery › Configurações › Integrações': () => temNoMenu('Configurações') && doFront('components', 'delivery', 'config-panel.tsx').includes("{ k: 'integracoes', label: 'Integrações' }"),
   'Delivery › Configurações › Robô de atendimento': () => temNoMenu('Configurações') && doFront('components', 'delivery', 'config-panel.tsx').includes("{ k: 'robo', label: 'Robô de atendimento' }"),
   'Configurações › Aplicativos conectados': () => temNoMenu('Aplicativos conectados'),
+  'Configurações › Loja': () => temNoMenu('Loja'),
   'Financeiro › Pacote do contador': () => temNoMenu('Pacote do contador'),
   'Mister › Pessoas': () => temNoMenu('Mister'),
   'Mister › Autorizações': () => temNoMenu('Mister') && doFront('app', 'mister', 'page.tsx').includes("autorizacoes: 'Autorizações'"),

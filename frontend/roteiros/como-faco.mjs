@@ -583,7 +583,11 @@ const TELAS = [
   // A aba "Integrações": um cartão por plataforma (a lista vem do servidor; vazia, a aba não mostra nenhum)
   {
     id: 'ligar-ifood-99', caminho: '/delivery/configuracoes?aba=integracoes',
-    respostas: { '/delivery/integracoes': ['ifood', '99food', 'anotaai', 'keeta'].map((canal) => ({ canal, ativo: false })) },
+    respostas: {
+      '/delivery/integracoes': ['ifood', '99food', 'anotaai', 'keeta'].map((canal) => ({ canal, ativo: false })),
+      // Sem cardápio digital, o cartão "Assistentes de IA" não aparece: a imagem é a das plataformas.
+      '/assistentes-de-ia': { cardapios: [], fatos: [], pedidos: [], chegou: { por: [] } },
+    },
     marcas: (p) => [
       menu(p, '/delivery/configuracoes'),
       em(p, 'button:text-is("Integrações")'),

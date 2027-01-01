@@ -16,6 +16,12 @@ const CREDENCIAIS = new Set([
   'otp',
   'pin',
   'access_token',
+  // A porta da IA do dono (fase VI3): o endereço da ligação vai em `resource`, e o resto é da autorização dela.
+  'refresh_token',
+  'code_verifier',
+  'code_challenge',
+  'resource',
+  'state',
   'hub.verify_token',
 ]);
 const PESSOAIS = new Set(['telefone', 'para', 'numero', 'cpf', 'documento']);
@@ -28,8 +34,9 @@ const PESSOAIS = new Set(['telefone', 'para', 'numero', 'cpf', 'documento']);
 // loja (26/12/2026): a página da cópia dos dados da pessoa (`/publico/dados/<endereço>` e `/publico/dados/<endereço>/abrir`).
 // Pacote do contador (27/12/2026): a página do escritório (`/publico/pacote/<endereço>` e o que vem depois dele).
 // Vagas em ordem (31/12/2026): a página em que a pessoa escolhe o horário da entrevista (`/publico/entrevista/<código>`).
+// A porta da IA do dono (31/12/2026): o endereço da ligação (`/conector/<código>`, também na descoberta dela). `/conector/token` é rota, não código.
 const CODIGO_NO_CAMINHO =
-  /(\/(?:publico\/mister\/(?:relatorio|link)|publico\/admissao|publico\/trabalhador|publico\/dados|publico\/pacote|publico\/entrevista|rastreio)\/)[^/?#]+/gi;
+  /(\/(?:publico\/mister\/(?:relatorio|link)|publico\/admissao|publico\/trabalhador|publico\/dados|publico\/pacote|publico\/entrevista|rastreio|conector(?!\/token(?:[/?#]|$)))\/)[^/?#]+/gi;
 
 // As PÁGINAS da tela abertas por um código no caminho (`frontend/src/app/<x>/[codigo]`): a admissão (`/a/`), o link e o
 // relatório do Mister (`/m/`, `/m/r/`), o PIN (`/p/`), a visualização (`/v/`), o entregador (`/e/`), o acompanhamento do

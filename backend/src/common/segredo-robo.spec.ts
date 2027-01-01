@@ -68,6 +68,18 @@ describe('endereço no log', () => {
     expect(urlParaLog(`/api/v1/publico/mister/link/${codigo}?codigo=${codigo}`)).not.toContain(codigo);
   });
 
+  it('a porta da IA do dono: o endereço da ligação sai sem o código, no caminho e na autorização, e a rota do acesso continua legível', () => {
+    const codigo = 'Q7kP2xZ9aB3cD4eF5gH6iJ7kL8mN9oP0';
+    const endereco = encodeURIComponent(`https://api.exemplo.com/api/v1/conector/${codigo}`);
+    expect(urlParaLog(`/api/v1/conector/${codigo}`)).toBe('/api/v1/conector/***');
+    expect(urlParaLog(`/.well-known/oauth-protected-resource/api/v1/conector/${codigo}`)).toBe('/.well-known/oauth-protected-resource/api/v1/conector/***');
+    expect(urlParaLog(`/autorizar-ia?client_id=x&resource=${endereco}&code_challenge=abc&state=def`)).toBe('/autorizar-ia?client_id=x&resource=***&code_challenge=***&state=***');
+    expect(urlParaLog('/api/v1/conector/token')).toBe('/api/v1/conector/token');
+    expect(urlParaLog('/api/v1/conector/token?refresh_token=abc')).toBe('/api/v1/conector/token?refresh_token=***');
+    // Um código que comece com a palavra continua sendo código.
+    expect(urlParaLog('/api/v1/conector/token7kP2xZ9')).toBe('/api/v1/conector/***');
+  });
+
   it('contratação, frente 2: o link da admissão na API e as páginas da tela abertas por código saem sem o código', () => {
     const codigo = 'Q7kP2xZ9aB3cD4eF5gH6iJ7kL8mN9oP0';
     // a API da página da admissão (o log do 500)

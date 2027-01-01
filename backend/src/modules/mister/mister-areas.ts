@@ -47,6 +47,8 @@ const DO_AVISO: Record<string, Area> = {
   fiscal_datas: 'Fiscal',
   chave_ia: 'Tecnologia e dados',
   autorizacao_parou: 'Tecnologia e dados',
+  ia_ligada_parou: 'Tecnologia e dados',
+  ia_ligada_vencendo: 'Tecnologia e dados',
   boleto_vencendo: 'Financeiro',
   ponto_esquecido: 'Pessoas',
   ponto_do_mes: 'Pessoas',

@@ -23,6 +23,26 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **A loja nos assistentes de IA, e o Regem na IA do dono (fases VI1 e VI3 da terceira peça da AG13; 31/12; mig 655, só nuvem) — depois do `.exe`
+  1.30.27; SÓ DA NUVEM: vale com o deploy do merge. A VI1 não pede chave; a VI3 nasce fechada até `IA_DO_DONO=1` no serviço `regem-api`.** No servidor
+  da loja nada disto existe: nem as tabelas, nem as rotas, e o cardápio aberto lá não faz consulta nova. O único arquivo de lá que mudou é a lista
+  `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as oito tabelas novas (V21): vai no próximo `.exe`, sem pressa.
+  **Antes do merge:** a mig 655 na nuvem. A conferência dela devolve 11 linhas, todas com `ok = true`.
+  **O que os assistentes encontram (já ligado):** em Delivery › Configurações › Integrações, o cartão **Assistentes de IA** mostra, por loja, o que o
+  ChatGPT, o Claude, o Gemini e os outros leem no cardápio digital (horário, o próximo feriado, telefone, endereço, link, descrição dos pratos e alérgenos), o que
+  falta e um "Preencher" que abre a tela certa. O gerente pede ao presidente o que não pode mudar. O presidente pode tirar um cardápio dos assistentes e
+  das buscas; quem tem o link continua pedindo. O cartão também conta quantas visitas chegaram por cada assistente, no cardápio e na página de links: só
+  o dia, o assistente e a loja, nunca quem.
+  **O Regem na IA do dono (pronto e fechado):** em Configurações › Aplicativos conectados › **A sua IA**, o presidente liga o Claude ou o ChatGPT, dele ou
+  de um gerente, com o PIN de aprovação. A IA só consulta: vendas, pedidos, estoque e contas a pagar. Não muda, não paga e não aprova. Nunca saem dado de
+  cliente, da equipe, texto de outra pessoa nem a venda do iFood; a da 99 só se o presidente incluir, com o PIN. Vale 90 dias, até 60 consultas por
+  hora; acima disso, para sozinha. Desligar é na hora, sem o PIN. "O que ela leu" mostra cada consulta por 90 dias.
+  **Não ligue `IA_DO_DONO=1` ainda:** ela só abre depois do teste de invasão feito por gente de fora (D-AG-58). O que quem vai testar precisa saber
+  está em `docs/ia-do-dono.md`. Sem a chave, toda rota da porta responde 404 e a tela diz "Esta parte ainda não abriu".
+  **Dois avisos novos, comuns,** só ao presidente e que se desligam em Mister › Avisos e relatórios: a ligação que parou sozinha e a que vence em 7 dias.
+  Só saem com a porta aberta.
+  Sem outra variável, sem APK, sem modelo novo na Meta e sem custo de IA do nosso lado. Falta a VI2 (comparar com o Google) e a VI4 (pelo Mister).
+
 - **Conferir pela foto e pelo caixa: as fases OL1 e OL2 (31/12; mig 654, nas duas pontas) — depois do `.exe` 1.30.27; a nuvem vale com o deploy do
   merge, desligada até `PADRAO_POR_FOTO=1` (as fotos) e `CAIXA_CONFERIDO=1` (o caixa) no serviço `regem-api`; a parte da loja pede `.zip` e `.exe`
   (toca `backend/edge/sync-daemon.mjs`).** O servidor da loja não lê nenhuma das duas chaves.
