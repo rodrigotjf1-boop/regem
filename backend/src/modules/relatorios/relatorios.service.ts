@@ -158,11 +158,11 @@ export class RelatoriosService {
    * acima soma só as comandas: fica sem a taxa de entrega da loja e conta a comanda do pedido que o canal cancelou (no Mister,
    * R$ 38.677 contra R$ 40.528 do Painel nos 7 dias até 21/11). A forma de pagamento continua vindo da comanda.
    */
-  async vendasOficiais(tenantId: string, inicio?: string, fim?: string, verFin = false, atual: string | null = null) {
+  async vendasOficiais(tenantId: string, inicio?: string, fim?: string, verFin = false, atual: string | null = null, viradaH = 0) {
     const r = await this.vendas(tenantId, inicio, fim, verFin, atual);
     // As pontas JÁ prontas (fim exclusivo): passá-las de novo por `periodo()` somaria mais um minuto ao fim.
     const { inicio: ini, fim: f } = r.periodo;
-    const linhas = await this.linhasOficiaisNoRecorte(tenantId, ini, f, atual);
+    const linhas = await this.linhasOficiaisNoRecorte(tenantId, ini, f, atual, viradaH);
     // Em centavos: somar reais em ponto flutuante deixaria o total diferente do Painel por um centavo.
     const centavos = (v: unknown) => Math.round(Number(v) * 100);
     const juntar = <K>(chave: (l: any) => K) => {
@@ -208,13 +208,18 @@ export class RelatoriosService {
    * análises do Mister (dia da semana, pico, fases do mês) agrupam ESTAS linhas, numa consulta só e sem outra soma de venda.
    * `fat` e `gorj` vêm em reais; o total de cada linha se arredonda em centavos antes de somar (como acima).
    */
-  async linhasDaVendaOficial(tenantId: string, inicio?: string, fim?: string, atual: string | null = null): Promise<any[]> {
+  async linhasDaVendaOficial(tenantId: string, inicio?: string, fim?: string, atual: string | null = null, viradaH = 0): Promise<any[]> {
     const { ini, fim: f } = this.periodo(inicio, fim);
-    return this.linhasOficiaisNoRecorte(tenantId, ini, f, atual);
+    return this.linhasOficiaisNoRecorte(tenantId, ini, f, atual, viradaH);
   }
 
-  /** As linhas oficiais com as pontas já prontas de `periodo()` (`ini` inclusivo, `f` exclusivo). */
-  private async linhasOficiaisNoRecorte(tenantId: string, ini: string, f: string, atual: string | null): Promise<any[]> {
+  /**
+   * As linhas oficiais com as pontas já prontas de `periodo()` (`ini` inclusivo, `f` exclusivo). `viradaH`: quantas horas depois da meia-noite
+   * o DIA da linha vira — o expediente de quem fecha de madrugada, no Mister (`mister-expediente.ts`). As telas não usam: o dia delas é o do
+   * calendário. A hora da linha é sempre a do relógio.
+   */
+  private async linhasOficiaisNoRecorte(tenantId: string, ini: string, f: string, atual: string | null, viradaH = 0): Promise<any[]> {
+    const dia = viradaH ? sql`(quando - make_interval(hours => ${viradaH}::int))` : sql`quando`;
     // As vendas que contam (`common/vendas-que-contam.ts`): a mesma base da aba Delivery, da Curva ABC, do ranking, dos
     // atendentes e do Painel — a comanda da loja pela hora em que fechou, o pedido que vale pela hora em que chegou.
     return this.rows(sql`
@@ -222,7 +227,7 @@ export class RelatoriosService {
         select b.canal, ${noFuso('b.quando')} as quando, b.fat, b.gorj
           from (${vendasQueContam(this.recorte(tenantId, atual, ini, f))}) b
       )
-      select canal, to_char(quando, 'YYYY-MM-DD') as chave, quando::date as dia, extract(hour from quando)::int as hora,
+      select canal, to_char(${dia}, 'YYYY-MM-DD') as chave, ${dia}::date as dia, extract(hour from quando)::int as hora,
              count(*)::int as qtd, coalesce(sum(fat), 0) as fat, coalesce(sum(gorj), 0) as gorj
         from v group by 1, 2, 3, 4`);
   }

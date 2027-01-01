@@ -5,6 +5,7 @@ import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { soLeOsMeusAvisos } from './mister-meus-avisos';
 import { FERRAMENTA_DAS_REGRAS, FERRAMENTA_DE_LEMBRAR, FERRAMENTA_DOS_MEUS_AVISOS, FERRAMENTA_DO_PIN_FALADO, FERRAMENTA_DO_QUE_FALTA, MotivoSemResposta, SAIDA_DO_RELATORIO, TETOS, TEXTOS_DO_AGENTE, blocoDaConversa, ehConsulta, filtrarSaida, fraseDoMotivo, TrocaDaMemoria, juntarPerguntas, linhasDasCitadas, semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
 import { FERRAMENTA_DE_MEXER_NA_AUTORIZACAO } from './mister-autorizacoes-ferramentas';
+import type { DiasDaLoja } from './mister-expediente';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterFilaService, PerguntaNaFila, Trilha } from './mister-fila.service';
 import { FimDaPergunta, Vagas, cacheDeUmaHora, modeloDasAnalises, modeloDasPerguntas, responderComFerramentas } from './mister-laco';
@@ -128,6 +129,16 @@ export class MisterAgenteService implements OnModuleInit {
     } catch (e: any) {
       this.logger.warn(`mister: o jeito da empresa não foi lido, a resposta vai sem ele — ${e?.message ?? e}`);
       return { perfil: null, jeito: null, analisesProfundas: false, iaForteNasTarefas: false };
+    }
+  }
+
+  /** Como a loja conta os dias (`mister-expediente.ts`), lido antes da conversa. A leitura que falha não segura a resposta: o bloco vai sem a linha. */
+  private async diasDaLoja(escopo: EscopoDoMister): Promise<DiasDaLoja | null> {
+    try {
+      return (await this.ferramentas.diasDaLoja?.(escopo)) ?? null;
+    } catch (e: any) {
+      this.logger.warn(`não li como a loja conta os dias (empresa ${escopo.tenantId}) — ${String(e?.message ?? e).slice(0, 200)}`);
+      return null;
     }
   }
 
@@ -542,7 +553,7 @@ export class MisterAgenteService implements OnModuleInit {
         // H1: a marca de 1 hora nas instruções só com `MISTER_CACHE_1H=1` (nasce desligada) e só nas perguntas.
         cacheLongo: cacheDeUmaHora() && !opcoes.recurso,
         conversa: blocoDaConversa({
-          ...this.ferramentas.conversa(escopo),
+          ...this.ferramentas.conversa(escopo, await this.diasDaLoja(escopo)),
           naTela: opcoes.naTela === true,
           ...jeito,
           ...(await this.memoriaDaConversa(escopo)),

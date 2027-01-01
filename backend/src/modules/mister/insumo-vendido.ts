@@ -1,5 +1,6 @@
 import { Conversao, chaveUnidade, fatorParaEstoque } from '../../common/conversao-unidade';
 import { InsumoParaSugerir, palavrasDaDescricao, sugerirInsumos } from '../../common/nota-por-foto';
+import { posicaoDaHora, VIRADA_DO_DIA } from './mister-analises';
 
 // M3c — O RELATÓRIO POR INSUMO DO MISTER (versão 3 do protótipo, conversas 15 e 16; decisão 10: "o que a venda baixou pela
 // ficha técnica, na unidade do insumo, com o total em quilos"). Só o que é puro: achar o insumo pelo nome que a pessoa
@@ -77,14 +78,16 @@ export const arredondar = (n: number, casas = 3) => {
  * A série do gráfico. Por hora (um dia só): as horas do primeiro ao último movimento, com as vazias no meio em zero —
  * "18h 19h 20h 21h 22h". Por dia: todos os dias do período, até hoje, com zero onde não vendeu.
  */
-export function seriePorHora(linhas: Array<{ hora: number; quantidade: number }>): Array<{ rotulo: string; quantidade: number }> {
+export function seriePorHora(linhas: Array<{ hora: number; quantidade: number }>, madrugada = false): Array<{ rotulo: string; quantidade: number }> {
   const com = linhas.filter((l) => Number.isInteger(l.hora) && l.hora >= 0 && l.hora <= 23);
   if (!com.length) return [];
-  const de = Math.min(...com.map((l) => l.hora));
-  const ate = Math.max(...com.map((l) => l.hora));
-  const q = new Map(com.map((l) => [l.hora, l.quantidade]));
+  // Quem fecha de madrugada: "22h 23h 0h 1h", na ordem da noite (`mister-expediente.ts`).
+  const lugar = (h: number) => (madrugada ? posicaoDaHora(h) : h);
+  const de = Math.min(...com.map((l) => lugar(l.hora)));
+  const ate = Math.max(...com.map((l) => lugar(l.hora)));
+  const q = new Map(com.map((l) => [lugar(l.hora), l.quantidade]));
   const fora: Array<{ rotulo: string; quantidade: number }> = [];
-  for (let h = de; h <= ate; h++) fora.push({ rotulo: `${h}h`, quantidade: arredondar(q.get(h) ?? 0) });
+  for (let p = de; p <= ate; p++) fora.push({ rotulo: `${madrugada ? (p + VIRADA_DO_DIA) % 24 : p}h`, quantidade: arredondar(q.get(p) ?? 0) });
   return fora;
 }
 

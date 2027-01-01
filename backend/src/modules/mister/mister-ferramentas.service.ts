@@ -12,7 +12,7 @@ import { brutoPedido, comandaEhDeCanal, pedidoVale } from '../../common/faturame
 import { sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { colunasDoApelido, numeroProcurado, procurarPeloNumero } from '../../common/pedido-pelo-numero';
 import { lerEstacoes } from '../../common/fluxo-kds';
-import { FUSO_SQL, noFuso, noPeriodo } from '../../common/fuso-sql';
+import { FUSO_SQL, noFuso, noPeriodo, noPeriodoAte } from '../../common/fuso-sql';
 import { idadeDoTurno } from '../../common/turno';
 import { DashboardService } from '../dashboard/dashboard.service';
 import { CANAIS_DA_PAUSA, canalSeguePausado, NOME_DO_CANAL } from '../../common/pausa-do-canal';
@@ -83,7 +83,10 @@ import {
   mesesCompletos,
   nomeDoDia,
   ultimosDiasDaSemana,
+  VIRADA_DO_DIA,
 } from './mister-analises';
+import { comoContaODia, hojeDaLoja, naOrdemDaNoite, recorteDosDias, type DiasDaLoja } from './mister-expediente';
+import { lerLojasDeMadrugada, type LojasDeMadrugada } from './mister-expediente.leitura';
 import { lerCancelamentos, lerContagem, lerDesperdicio, lerItensDaFaixa } from './mister-analises.leitura';
 import {
   DIAS_PADRAO_DO_PRAZO,
@@ -381,6 +384,8 @@ const minutosDesde = (quando: unknown, agora: number): number | null => {
   return Number.isFinite(t) ? Math.max(0, Math.floor((agora - t) / 60_000)) : null;
 };
 /** Um instante como "13/11 23:37", no relógio da loja — ou null quando não há. */
+/** Na loja que fecha de madrugada, de que horas a que horas vai cada dia: a IA diz, e não acusa o Painel de estar errado. */
+const comoContei = (p: { de: string; ate: string }, conta: DiasDaLoja): { comoContaODia?: string } => (conta.madrugada ? { comoContaODia: comoContaODia(p) } : {});
 const dataHoraCurta = (v: unknown): string | null => {
   const d = v instanceof Date ? v : new Date(String(v ?? ''));
   if (Number.isNaN(d.getTime())) return null;
@@ -622,8 +627,8 @@ export class MisterFerramentasService {
     };
   }
 
-  /** O bloco "Esta conversa" que vai ao modelo. */
-  conversa(e: EscopoDoMister): ConversaDoMister {
+  /** O bloco "Esta conversa" que vai ao modelo. `conta`: como a loja conta os dias (`diasDaLoja`); sem ela, só o aviso da madrugada. */
+  conversa(e: EscopoDoMister, conta: DiasDaLoja | null = null): ConversaDoMister {
     const dia = new Date().toLocaleDateString('pt-BR', { timeZone: FUSO_OPERACAO, weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
     return {
       empresa: e.empresa,
@@ -635,7 +640,8 @@ export class MisterFerramentasService {
       verValores: e.verValores,
       ...(e.pinPendente ? { pinPendente: true } : {}),
       agora: `${dia}, ${horaAgora()}`,
-      noiteDe: Number(horaAgora().slice(0, 2)) < 6 ? diaMes(somarDias(hojeISO(), -1)) : null,
+      noiteDe: Number(horaAgora().slice(0, 2)) < VIRADA_DO_DIA ? diaMes(somarDias(hojeISO(), -1)) : null,
+      expediente: conta?.madrugada ? { hoje: diaMes(conta.hoje), ontem: diaMes(somarDias(conta.hoje, -1)) } : null,
     };
   }
 
@@ -2576,10 +2582,13 @@ export class MisterFerramentasService {
   /** O Painel (`GET /dashboard`): um dia. */
   private async resumoDoDia(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta> {
     if (!this.pode(e, 'dashboard')) return recusa(SEM_PERMISSAO);
-    const hoje = hojeISO();
+    const conta = await this.diasDaLoja(e, loja.atual);
+    const hoje = conta.hoje;
     const d = diaDaFerramenta(en.dia, hoje);
     if ('erro' in d) return recusa(d.erro);
-    const r: any = await this.dashboard.resumo(e.tenantId, d.dia, e.verValores, loja.atual);
+    const noite = conta.madrugada ? recorteDosDias({ de: d.dia, ate: d.dia }, true) : null;
+    const r: any = await (noite ? this.dashboard.resumo(e.tenantId, d.dia, e.verValores, loja.atual, noite) : this.dashboard.resumo(e.tenantId, d.dia, e.verValores, loja.atual));
+    const caixas = await this.caixasDoDia(e, loja.atual, d.dia, conta);
     const c = r?.comercial ?? null;
     return {
       ok: true,
@@ -2587,6 +2596,7 @@ export class MisterFerramentasService {
         loja: loja.nome,
         dia: d.rotulo,
         ...(d.dia === hoje ? { lidoAs: horaAgora() } : {}),
+        ...comoContei({ de: d.dia, ate: d.dia }, conta),
         numeroDeVendas: inteiro(r?.vendas?.total),
         faturamento: c ? reais(c.faturado) : null,
         faturamentoDoBalcao: c ? reais(c.balcaoFaturado) : null,
@@ -2596,6 +2606,7 @@ export class MisterFerramentasService {
         ...(e.verValores ? { observacao: 'A gorjeta não entra no faturamento.' } : { aviso: SEM_VALORES }),
         // Como o Painel separa (a consulta do `DashboardService.resumo`): pelo pedido ter chegado por um canal.
         comoOPainelSepara: 'Delivery = os pedidos que chegaram pelos canais (cardápio online, iFood, 99 e outros), inclusive os de retirada pedidos por eles. Balcão = as vendas lançadas na própria loja (balcão e mesas).',
+        ...(caixas ? { caixasDoDia: caixas } : {}),
         pedidosDeDeliveryEmAberto: inteiro(r?.deliveryPendentes),
         itensDeEstoqueAbaixoDoMinimo: inteiro(r?.estoqueAbaixoMinimo),
         tarefas: { total: inteiro(r?.tarefas?.total), feitas: inteiro(r?.tarefas?.feitas), pendentes: inteiro(r?.tarefas?.pendentes), naoFeitas: inteiro(r?.tarefas?.naoFeitas) },
@@ -2604,23 +2615,86 @@ export class MisterFerramentasService {
     };
   }
 
+  // ───────────────────────────── o dia de quem fecha de madrugada (`mister-expediente.ts`) ─────────────────────────────
+
+  /** As lojas que atravessam a meia-noite, lidas uma vez por conversa: o escopo nasce a cada mensagem. */
+  private readonly madrugadas = new WeakMap<EscopoDoMister, Promise<LojasDeMadrugada>>();
+
+  /** Como contar os dias da loja em uso. Sem conseguir ler, a consulta falha: chutar o dia do calendário partiria a noite em duas, calado. */
+  async diasDaLoja(e: EscopoDoMister, atual: string | null = e.presa ?? null): Promise<DiasDaLoja> {
+    let lidas = this.madrugadas.get(e);
+    if (!lidas) {
+      lidas = lerLojasDeMadrugada(this.db, e.tenantId);
+      this.madrugadas.set(e, lidas);
+      lidas.catch(() => this.madrugadas.delete(e));
+    }
+    const madrugada = (await lidas).vale(atual);
+    return { madrugada, hoje: hojeDaLoja(new Date(), madrugada) };
+  }
+
+  /** As vendas oficiais dos dias, com cada dia contado como a loja conta. */
+  private vendasDosDias(e: EscopoDoMister, p: { de: string; ate: string }, conta: DiasDaLoja, atual: string | null): Promise<any> {
+    if (!conta.madrugada) return this.relatorios.vendasOficiais(e.tenantId, p.de, p.ate, e.verValores, atual);
+    const r = recorteDosDias(p, true);
+    return this.relatorios.vendasOficiais(e.tenantId, r.de, r.ate, e.verValores, atual, r.viradaH);
+  }
+
+  /** As linhas da venda oficial (canal, dia e hora), idem. */
+  private async linhasDosDias(e: EscopoDoMister, p: { de: string; ate: string }, conta: DiasDaLoja, atual: string | null) {
+    if (!conta.madrugada) return lerLinhasOficiais(await this.relatorios.linhasDaVendaOficial(e.tenantId, p.de, p.ate, atual));
+    const r = recorteDosDias(p, true);
+    return lerLinhasOficiais(await this.relatorios.linhasDaVendaOficial(e.tenantId, r.de, r.ate, atual, r.viradaH));
+  }
+
+  /**
+   * Os caixas do dia, um a um, para o resumo dizer quando a loja abriu, quando fechou e quanto cada turno fez (Relatórios › Turnos). Sem o
+   * nome de ninguém, e sem dia de caixa nenhum quando a loja não abriu. Só para quem abre os relatórios de vendas.
+   */
+  private async caixasDoDia(e: EscopoDoMister, atual: string | null, dia: string, conta: DiasDaLoja): Promise<Record<string, unknown> | null> {
+    if (!this.pode(e, 'relatorios_vendas')) return null;
+    const r = recorteDosDias({ de: dia, ate: dia }, conta.madrugada);
+    const lidos: any = await this.relatorios.turnos(e.tenantId, r.de, r.ate, e.verValores, atual);
+    const turnos = ([...((lidos?.turnos ?? []) as any[])] as any[]).sort((a, b) => new Date(a.abertaEm).getTime() - new Date(b.abertaEm).getTime());
+    if (!turnos.length) return { turnos: 0, observacao: 'Nenhum caixa foi aberto neste dia.' };
+    const abertos = turnos.filter((t) => t.status === 'aberta');
+    const ultimo = turnos.reduce((m, t) => Math.max(m, t.fechadaEm ? new Date(t.fechadaEm).getTime() : 0), 0);
+    return {
+      turnos: turnos.length,
+      primeiroAbriu: dataHoraCurta(turnos[0].abertaEm),
+      ...(abertos.length ? { aindaAbertos: abertos.length } : { ultimoFechou: dataHoraCurta(new Date(ultimo)) }),
+      cadaUm: turnos.slice(0, 12).map((t) => ({
+        caixa: t.origem === 'delivery' ? 'delivery' : 'balcão',
+        abriu: dataHoraCurta(t.abertaEm),
+        fechou: t.status === 'aberta' ? 'ainda aberto' : dataHoraCurta(t.fechadaEm),
+        entrouNoCaixa: reais(t.vendas),
+      })),
+      ...(turnos.length > 12 ? { lista: `Lista com 12 de ${turnos.length} turnos.` } : {}),
+      comoLer: 'O que passou por cada caixa. A soma dos caixas pode não ser igual ao faturamento: a entrega paga no aplicativo não passa pelo caixa, e a gorjeta passa.',
+    };
+  }
+
   /** As vendas do período pela conta oficial, a mesma do Painel (`RelatoriosService.vendasOficiais`). */
   private async vendasDoPeriodo(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta> {
     if (!this.pode(e, 'relatorios_vendas')) return recusa(SEM_PERMISSAO);
-    const p = periodoDaFerramenta(en, hojeISO());
+    const conta = await this.diasDaLoja(e, loja.atual);
+    const p = periodoDaFerramenta(en, conta.hoje);
     if ('erro' in p) return recusa(p.erro);
-    const r: any = await this.relatorios.vendasOficiais(e.tenantId, p.de, p.ate, e.verValores, loja.atual);
+    const r: any = await this.vendasDosDias(e, p, conta, loja.atual);
     const porDia = (r?.porDia ?? []) as any[];
     // O relatório de Delivery (`GET /relatorios/faturamento-delivery`): só para quem vê valores em reais, como a rota.
-    const dl: any = e.verValores ? await this.relatorios.faturamentoDelivery(e.tenantId, p.de, p.ate, loja.atual) : null;
-    const porHora = ((r?.porHora ?? []) as any[]).map((h) => ({ hora: `${String(inteiro(h.hora)).padStart(2, '0')}h`, vendas: inteiro(h.qtd), total: reais(h.total) }));
+    const doDelivery = (q: { de: string; ate: string }) => {
+      const pontas = recorteDosDias(q, conta.madrugada);
+      return this.relatorios.faturamentoDelivery(e.tenantId, pontas.de, pontas.ate, loja.atual);
+    };
+    const dl: any = e.verValores ? await doDelivery(p) : null;
+    const porHora = naOrdemDaNoite((r?.porHora ?? []) as any[], conta.madrugada).map((h) => ({ hora: `${String(inteiro(h.hora)).padStart(2, '0')}h`, vendas: inteiro(h.qtd), total: reais(h.total) }));
     const pico = porHora.reduce<{ hora: string; vendas: number } | null>((m, h) => (!m || h.vendas > m.vendas ? h : m), null);
     // A comparação: o período anterior de mesmo tamanho, pelos mesmos relatórios.
     let comparacao: Record<string, unknown> | undefined;
     if (en.comparar === true) {
       const ant = periodoAnterior(p);
-      const ra: any = await this.relatorios.vendasOficiais(e.tenantId, ant.de, ant.ate, e.verValores, loja.atual);
-      const da: any = e.verValores ? await this.relatorios.faturamentoDelivery(e.tenantId, ant.de, ant.ate, loja.atual) : null;
+      const ra: any = await this.vendasDosDias(e, ant, conta, loja.atual);
+      const da: any = e.verValores ? await doDelivery(ant) : null;
       const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
       comparacao = {
         periodo: ant.rotulo,
@@ -2644,6 +2718,7 @@ export class MisterFerramentasService {
       dados: {
         loja: loja.nome,
         periodo: p.rotulo,
+        ...comoContei(p, conta),
         numeroDeVendas: inteiro(r?.resumo?.vendas),
         faturamento: reais(r?.resumo?.faturado),
         ticketMedio: reais(r?.resumo?.ticketMedio),
@@ -2685,8 +2760,10 @@ export class MisterFerramentasService {
     if ((TIPOS_DE_GRAFICO_DA_ANALISE as readonly string[]).includes(tipo)) return this.graficoDaAnalise(e, en, loja, tipo as TipoDeGraficoDaAnalise);
     if (!TIPOS_DE_GRAFICO.includes(tipo)) return recusa(`Diga qual gráfico: ${[...TIPOS_DE_GRAFICO, ...TIPOS_DE_GRAFICO_DA_ANALISE].map((t) => `"${t}"`).join(', ')}.`);
     if (!this.pode(e, 'relatorios_vendas')) return recusa(SEM_PERMISSAO);
-    const p = tipo === 'vendas_por_hora' ? periodoDaFerramenta(entradaDoGraficoPorHora(en), hojeISO(), 'hoje') : periodoDaFerramenta(en, hojeISO());
+    const conta = await this.diasDaLoja(e, loja.atual);
+    const p = tipo === 'vendas_por_hora' ? periodoDaFerramenta(entradaDoGraficoPorHora(en), conta.hoje, 'hoje') : periodoDaFerramenta(en, conta.hoje);
     if ('erro' in p) return recusa(p.erro);
+    const pontas = recorteDosDias(p, conta.madrugada);
     const lidoEm = lidoAgora();
     let plano: PlanoDoGrafico;
     let pontos: Array<Record<string, unknown>>;
@@ -2695,8 +2772,8 @@ export class MisterFerramentasService {
       if (dias.length > 31) return recusa('Para o gráfico por dia, escolha até 31 dias.');
       const ant = periodoAnterior(p);
       const [r, ra]: any[] = await Promise.all([
-        this.relatorios.vendasOficiais(e.tenantId, p.de, p.ate, e.verValores, loja.atual),
-        this.relatorios.vendasOficiais(e.tenantId, ant.de, ant.ate, e.verValores, loja.atual),
+        this.vendasDosDias(e, p, conta, loja.atual),
+        this.vendasDosDias(e, ant, conta, loja.atual),
       ]);
       const conv = (rows: any[]) => (rows ?? []).map((d) => ({ dia: isoDoDia(d.dia), total: reais(d.total), vendas: inteiro(d.qtd) }));
       plano = planoVendasPorDia({
@@ -2712,19 +2789,19 @@ export class MisterFerramentasService {
       });
       pontos = (plano.barras ?? []).map((b, i) => ({ dia: `${b.rotulo} ${b.rotulo2 ?? ''}`.trim(), [e.verValores ? 'faturamento' : 'vendas']: b.valor, [e.verValores ? 'faturamentoNoPeriodoAnterior' : 'vendasNoPeriodoAnterior']: b.anterior ?? 0, posicao: i + 1 }));
     } else if (tipo === 'vendas_por_hora') {
-      const r: any = await this.relatorios.vendasOficiais(e.tenantId, p.de, p.ate, e.verValores, loja.atual);
-      const porHora = ((r?.porHora ?? []) as any[]).map((h) => ({ hora: `${String(inteiro(h.hora)).padStart(2, '0')}h`, total: reais(h.total), vendas: inteiro(h.qtd) }));
+      const r: any = await this.vendasDosDias(e, p, conta, loja.atual);
+      const porHora = naOrdemDaNoite((r?.porHora ?? []) as any[], conta.madrugada).map((h) => ({ hora: `${String(inteiro(h.hora)).padStart(2, '0')}h`, total: reais(h.total), vendas: inteiro(h.qtd) }));
       plano = planoVendasPorHora({ loja: loja.nome, rotuloDoPeriodo: p.rotulo, porHora, verValores: e.verValores, lidoEm });
       pontos = (plano.barras ?? []).map((b) => ({ hora: b.rotulo, [e.verValores ? 'faturamento' : 'vendas']: b.valor }));
     } else if (tipo === 'canais') {
       if (!e.verValores) return recusa('O gráfico por canal é do faturamento, e o perfil desta pessoa no Regem não mostra valores em reais.');
-      const dl: any = await this.relatorios.faturamentoDelivery(e.tenantId, p.de, p.ate, loja.atual);
+      const dl: any = await this.relatorios.faturamentoDelivery(e.tenantId, pontas.de, pontas.ate, loja.atual);
       const porPlataforma = ((dl?.porPlataforma ?? []) as any[]).map((x) => ({ plataforma: String(x.plataforma ?? ''), total: reais(x.total), pedidos: inteiro(x.pedidos) }));
       plano = planoCanais({ loja: loja.nome, rotuloDoPeriodo: p.rotulo, porPlataforma, lidoEm });
       const soma = (plano.partes ?? []).reduce((s, x) => s + x.valor, 0) || 1;
       pontos = (plano.partes ?? []).map((x) => ({ canal: x.nome, faturamento: x.valor, participacaoPct: Math.round((x.valor / soma) * 100) }));
     } else {
-      const r: any = await this.relatorios.rankingProdutos(e.tenantId, p.de, p.ate, e.verValores, loja.atual);
+      const r: any = await this.relatorios.rankingProdutos(e.tenantId, pontas.de, pontas.ate, e.verValores, loja.atual);
       const itens = ((r?.itens ?? []) as any[]).map((i) => ({ nome: String(i.descricao ?? ''), quantidade: quantidade(i.qtd) ?? 0, total: e.verValores ? reais(i.faturamento) : null }));
       plano = planoMaisVendidos({ loja: loja.nome, rotuloDoPeriodo: p.rotulo, itens, verValores: e.verValores, lidoEm });
       pontos = itens.slice(0, 6).map((i, n) => ({ posicao: n + 1, produto: i.nome, quantidade: i.quantidade, ...(e.verValores ? { faturamento: i.total } : {}) }));
@@ -2749,6 +2826,7 @@ export class MisterFerramentasService {
         numeroPrincipal: plano.kpi,
         comparacao: plano.delta?.texto ?? null,
         pontos,
+        ...comoContei(p, conta),
         ...(e.verValores ? {} : { aviso: SEM_VALORES }),
       },
       ...(vale
@@ -2787,8 +2865,9 @@ export class MisterFerramentasService {
     en: Record<string, unknown>,
     loja: { atual: string | null; nome: string },
   ): Promise<{ dados: Record<string, unknown>; horasDaFaixa?: number[]; rotulo: string } | { erro: string }> {
-    const hoje = hojeISO();
-    if (foco === 'perdas') return this.analiseDasPerdas(e, en, loja, hoje);
+    const conta = await this.diasDaLoja(e, loja.atual);
+    const hoje = conta.hoje;
+    if (foco === 'perdas') return this.analiseDasPerdas(e, en, loja, conta);
     if (!this.pode(e, 'relatorios_vendas')) return { erro: SEM_PERMISSAO };
     const v = e.verValores;
     const semVenda = (o: string) => ({ semDados: true, oQueFalta: [`Não há venda registrada ${o}: não dá para analisar.`] });
@@ -2800,15 +2879,15 @@ export class MisterFerramentasService {
       if (diasEntre(p.de, p.ate).length > MAX_DIAS_DA_ANALISE) return { erro: `Para esta análise, escolha até ${MAX_DIAS_DA_ANALISE} dias.` };
       const ant = periodoAnterior(p);
       // Uma depois da outra: uma análise segura no máximo uma conexão do pool da API.
-      const atuais = lerLinhasOficiais(await this.relatorios.linhasDaVendaOficial(e.tenantId, p.de, p.ate, loja.atual));
-      const anteriores = lerLinhasOficiais(await this.relatorios.linhasDaVendaOficial(e.tenantId, ant.de, ant.ate, loja.atual));
+      const atuais = await this.linhasDosDias(e, p, conta, loja.atual);
+      const anteriores = await this.linhasDosDias(e, ant, conta, loja.atual);
       const { temDados, ...a } = analiseDaSemana({ linhas: atuais, anteriores, de: p.de, ate: p.ate, deAnterior: ant.de, ateAnterior: ant.ate, hoje, verValores: v });
-      return { rotulo: p.rotulo, dados: { loja: loja.nome, foco, periodo: p.rotulo, comparadoCom: ant.rotulo, ...a, ...comAviso, ...(temDados ? {} : semVenda(`em ${p.rotulo}`)) } };
+      return { rotulo: p.rotulo, dados: { loja: loja.nome, foco, periodo: p.rotulo, comparadoCom: ant.rotulo, ...comoContei(p, conta), ...a, ...comAviso, ...(temDados ? {} : semVenda(`em ${p.rotulo}`)) } };
     }
 
     if (foco === 'fases_do_mes') {
       const meses = mesesCompletos(hoje);
-      const linhasDosMeses = lerLinhasOficiais(await this.relatorios.linhasDaVendaOficial(e.tenantId, meses[0].de, meses[meses.length - 1].ate, loja.atual));
+      const linhasDosMeses = await this.linhasDosDias(e, { de: meses[0].de, ate: meses[meses.length - 1].ate }, conta, loja.atual);
       const { temDados, ...a } = analiseDasFases(linhasDosMeses, meses, v);
       return {
         rotulo: a.mesesOlhados,
@@ -2853,19 +2932,19 @@ export class MisterFerramentasService {
   }
 
   /** As perdas: o que não entrou (cancelamentos) e a mercadoria perdida, separados, cada parte com a permissão da tela dela. */
-  private async analiseDasPerdas(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }, hoje: string): Promise<{ dados: Record<string, unknown>; rotulo: string } | { erro: string }> {
+  private async analiseDasPerdas(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }, conta: DiasDaLoja): Promise<{ dados: Record<string, unknown>; rotulo: string } | { erro: string }> {
     const verPedidos = this.pode(e, 'delivery');
     const verVendas = this.pode(e, 'cupons') || this.pode(e, 'relatorios_vendas');
     const verEstoque = this.pode(e, 'estoque');
     if (!verPedidos && !verVendas && !verEstoque) return { erro: SEM_PERMISSAO };
-    const p = periodoDaFerramenta(en, hoje, 'ultimos_30_dias');
+    const p = periodoDaFerramenta(en, conta.hoje, 'ultimos_30_dias');
     if ('erro' in p) return { erro: p.erro };
     if (diasEntre(p.de, p.ate).length > MAX_DIAS_DA_ANALISE) return { erro: `Para esta análise, escolha até ${MAX_DIAS_DA_ANALISE} dias.` };
     const onde = { tenantId: e.tenantId, atual: loja.atual, de: p.de, ate: p.ate };
     let cancelamentos: Record<string, unknown> = { aviso: SEM_PERMISSAO };
     let temCancelamento = false;
     if (verPedidos || verVendas) {
-      const c = await lerCancelamentos(this.db, { ...onde, verPedidos, verVendas });
+      const c = await lerCancelamentos(this.db, { ...onde, verPedidos, verVendas, madrugada: conta.madrugada });
       const { temDados, ...a } = analiseDosCancelamentos(c.grupos, c.total, e.verValores);
       temCancelamento = temDados;
       cancelamentos = {
@@ -2889,6 +2968,7 @@ export class MisterFerramentasService {
         loja: loja.nome,
         foco: 'perdas',
         periodo: p.rotulo,
+        ...comoContei(p, conta),
         comoSeparar: 'Cancelamento é venda que não entrou. Mercadoria perdida é custo que saiu do estoque. Fale dos dois separados e não some um com o outro.',
         cancelamentos,
         mercadoriaPerdida: mercadoria,
@@ -2920,7 +3000,8 @@ export class MisterFerramentasService {
     const tipo = String(en.comparar) as TipoDeComparacao;
     if (!TIPOS_DE_COMPARACAO.includes(tipo)) return recusa(`Diga o que comparar: ${TIPOS_DE_COMPARACAO.map((t) => `"${t}"`).join(', ')}.`);
     if (!this.pode(e, 'relatorios_vendas')) return recusa(SEM_PERMISSAO);
-    const hoje = hojeISO();
+    const conta = await this.diasDaLoja(e, loja.atual);
+    const hoje = conta.hoje;
     const ate = somarDias(hoje, -1);
     const de = somarDias(hoje, -JANELA_DA_COMPARACAO);
     const base = { loja: loja.nome, comparando: nomeDaComparacao(tipo), periodo: `de ${diaCurto(de)} a ${diaCurto(ate)}` };
@@ -2947,7 +3028,7 @@ export class MisterFerramentasService {
     const inicio = somarDias(de, -56);
     const daBase = await lerEventosDaBase(this.db, inicio, ate);
     const daLoja = await lerCalendarioDaLoja(this.db, e.tenantId, loja.atual, inicio, ate);
-    const linhas = lerLinhasOficiais(await this.relatorios.linhasDaVendaOficial(e.tenantId, inicio, hoje, loja.atual));
+    const linhas = await this.linhasDosDias(e, { de: inicio, ate: hoje }, conta, loja.atual);
     const doTipo = diasDoTipo({ tipo, nome: en.nome, daBase, daLoja, cidade, de: inicio, ate });
     const dias = [...(diasDaChuva ?? doTipo.dias)].filter((d) => d >= de && d <= ate);
     const r = compararDias({ dias, linhas, comEvento: new Set([...doTipo.comEvento, ...foraDaReferencia]), verValores: e.verValores });
@@ -3163,9 +3244,12 @@ export class MisterFerramentasService {
       }
     };
     const conv = (rows: any[]) => (rows ?? []).map((d) => ({ dia: isoDoDia(d.dia), total: reais(d.total), vendas: inteiro(d.qtd) }));
-    const r: any = await this.relatorios.vendasOficiais(e.tenantId, deAte.de, deAte.ate, e.verValores, loja.atual);
-    const ra: any = await parte('a comparação', () => this.relatorios.vendasOficiais(e.tenantId, somarDias(deAte.de, -7), somarDias(deAte.ate, -7), e.verValores, loja.atual));
-    const porHora = ((r?.porHora ?? []) as any[]).map((h) => ({ hora: `${String(inteiro(h.hora)).padStart(2, '0')}h`, total: reais(h.total), vendas: inteiro(h.qtd) }));
+    const conta = await this.diasDaLoja(e, loja.atual);
+    const pontas = recorteDosDias(deAte, conta.madrugada);
+    const vendas = (de: string, fim: string) => this.vendasDosDias(e, { de, ate: fim }, conta, loja.atual);
+    const r: any = await vendas(deAte.de, deAte.ate);
+    const ra: any = await parte('a comparação', () => vendas(somarDias(deAte.de, -7), somarDias(deAte.ate, -7)));
+    const porHora = naOrdemDaNoite((r?.porHora ?? []) as any[], conta.madrugada).map((h) => ({ hora: `${String(inteiro(h.hora)).padStart(2, '0')}h`, total: reais(h.total), vendas: inteiro(h.qtd) }));
     const pico = tipo === 'resumo_dia' ? porHora.reduce<(typeof porHora)[number] | null>((m, h) => (!m || h.vendas > m.vendas ? h : m), null) : null;
 
     const graficos: DadosDoResumo['graficos'] = {};
@@ -3173,8 +3257,8 @@ export class MisterFerramentasService {
     // Por dia: o resumo do dia mostra os 7 dias até ele; o da semana, a própria semana. Os dois contra os 7 anteriores.
     const sete = tipo === 'resumo_dia' ? { de: somarDias(referencia, -6), ate: referencia } : deAte;
     const [rs, rsa]: any[] = await Promise.all([
-      tipo === 'resumo_dia' ? parte('os 7 dias', () => this.relatorios.vendasOficiais(e.tenantId, sete.de, sete.ate, e.verValores, loja.atual)) : Promise.resolve(r),
-      tipo === 'resumo_dia' ? parte('os 7 dias anteriores', () => this.relatorios.vendasOficiais(e.tenantId, somarDias(sete.de, -7), somarDias(sete.ate, -7), e.verValores, loja.atual)) : Promise.resolve(ra),
+      tipo === 'resumo_dia' ? parte('os 7 dias', () => vendas(sete.de, sete.ate)) : Promise.resolve(r),
+      tipo === 'resumo_dia' ? parte('os 7 dias anteriores', () => vendas(somarDias(sete.de, -7), somarDias(sete.ate, -7))) : Promise.resolve(ra),
     ]);
     if (rs)
       graficos.dias = planoVendasPorDia({
@@ -3189,7 +3273,7 @@ export class MisterFerramentasService {
         contra: 'a semana anterior',
       });
     if (e.verValores) {
-      const dl: any = await parte('os canais', () => this.relatorios.faturamentoDelivery(e.tenantId, deAte.de, deAte.ate, loja.atual));
+      const dl: any = await parte('os canais', () => this.relatorios.faturamentoDelivery(e.tenantId, pontas.de, pontas.ate, loja.atual));
       if (dl)
         graficos.canais = planoCanais({
           loja: loja.nome,
@@ -3198,7 +3282,7 @@ export class MisterFerramentasService {
           lidoEm,
         });
     }
-    const rk: any = await parte('os mais vendidos', () => this.relatorios.rankingProdutos(e.tenantId, deAte.de, deAte.ate, e.verValores, loja.atual));
+    const rk: any = await parte('os mais vendidos', () => this.relatorios.rankingProdutos(e.tenantId, pontas.de, pontas.ate, e.verValores, loja.atual));
     if (rk)
       graficos.produtos = planoMaisVendidos({
         loja: loja.nome,
@@ -3262,8 +3346,10 @@ export class MisterFerramentasService {
   /** O ranking de produtos (`GET /relatorios/ranking-produtos`). */
   private async produtosMaisVendidos(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta> {
     if (!this.pode(e, 'relatorios_vendas')) return recusa(SEM_PERMISSAO);
-    const p = periodoDaFerramenta(en, hojeISO());
+    const conta = await this.diasDaLoja(e, loja.atual);
+    const p = periodoDaFerramenta(en, conta.hoje);
     if ('erro' in p) return recusa(p.erro);
+    const pontas = recorteDosDias(p, conta.madrugada);
     const quantos = Math.min(15, Math.max(1, inteiro(en.quantos) || 5));
     const ordem = en.ordem === undefined || en.ordem === null || en.ordem === '' ? 'quantidade' : String(en.ordem).trim().toLowerCase();
     if (ordem !== 'quantidade' && ordem !== 'faturamento' && ordem !== 'lucro') return recusa('A ordem é "quantidade", "faturamento" ou "lucro".');
@@ -3272,7 +3358,7 @@ export class MisterFerramentasService {
       // do período, já na ordem do faturamento. Reordenar os mais vendidos por quantidade deixaria de fora o produto
       // caro que vendeu pouco.
       if (!e.verValores) return recusa(`O perfil desta pessoa no Regem não mostra valores em reais: não dá para ordenar por ${ordem}.`);
-      const curva: any = await this.relatorios.produtos(e.tenantId, p.de, p.ate, true, loja.atual);
+      const curva: any = await this.relatorios.produtos(e.tenantId, pontas.de, pontas.ate, true, loja.atual);
       const daCurva = (curva?.itens ?? []) as any[];
       // Por lucro: o produto sem custo (sem ficha técnica) vai para o fim — não dá para saber o lucro dele.
       const todos = ordem === 'lucro' ? [...daCurva].sort((a, b) => (b.lucro ?? -Infinity) - (a.lucro ?? -Infinity)) : daCurva;
@@ -3282,6 +3368,7 @@ export class MisterFerramentasService {
         dados: {
           loja: loja.nome,
           periodo: p.rotulo,
+          ...comoContei(p, conta),
           ordenadoPor: ordem,
           produtosVendidosNoPeriodo: todos.length,
           ...(semCusto ? { semCusto: `${semCusto} produto(s) sem custo cadastrado (sem ficha técnica): ficam sem lucro e margem${ordem === 'lucro' ? ', no fim da lista' : ''}.` } : {}),
@@ -3299,13 +3386,14 @@ export class MisterFerramentasService {
         },
       };
     }
-    const r: any = await this.relatorios.rankingProdutos(e.tenantId, p.de, p.ate, e.verValores, loja.atual);
+    const r: any = await this.relatorios.rankingProdutos(e.tenantId, pontas.de, pontas.ate, e.verValores, loja.atual);
     const itens = ((r?.itens ?? []) as any[]).slice(0, quantos);
     return {
       ok: true,
       dados: {
         loja: loja.nome,
         periodo: p.rotulo,
+        ...comoContei(p, conta),
         ordenadoPor: 'quantidade',
         ...(e.verValores ? {} : { aviso: SEM_VALORES }),
         produtos: itens.map((i, n) => ({
@@ -3366,7 +3454,7 @@ export class MisterFerramentasService {
     | { parou: ResultadoDaFerramenta }
   > {
     if (!this.pode(e, 'estoque') && !this.pode(e, 'relatorios_vendas')) return { parou: recusa(SEM_PERMISSAO) };
-    const hoje = hojeISO();
+    const { hoje } = await this.diasDaLoja(e, loja.atual);
     const p = periodoDaFerramenta(en, hoje, 'hoje');
     if ('erro' in p) return { parou: recusa(p.erro) };
     // M3c.2: "compara com outubro" — o outro período, pelas duas datas.
@@ -3405,16 +3493,23 @@ export class MisterFerramentasService {
     loja: { atual: string | null; nome: string },
     p2: { de: string; ate: string; rotulo: string } | null,
   ): Promise<RelatorioDoInsumo> {
-    const hoje = hojeISO();
+    const conta = await this.diasDaLoja(e, loja.atual);
     const umDia = p.de === p.ate;
-    const ehHoje = umDia && p.de === hoje;
+    const ehHoje = umDia && p.de === conta.hoje;
     const agora = horaAgora();
-    const ate = ehHoje ? `${hoje} ${agora}:59` : `${p.ate} 23:59:59`;
+    // As pontas do período, com o dia contado como a loja conta; hoje, até agora — que, depois da meia-noite, já é o dia seguinte do calendário.
+    const passouDaMeiaNoite = conta.hoje !== hojeISO();
+    const pontas = (q: { de: string; ate: string }) => {
+      const r = recorteDosDias(q, conta.madrugada);
+      return ehHoje && q.de === q.ate ? { de: r.de, ate: `${passouDaMeiaNoite ? somarDias(q.de, 1) : q.de} ${agora}:59` } : { de: r.de, ate: r.ate.length === 10 ? `${r.ate} 23:59:59` : r.ate };
+    };
+    const doPeriodo = pontas(p);
+    const diaDaVenda = conta.madrugada ? sql`c.fechada_em at time zone ${FUSO_SQL} - make_interval(hours => ${VIRADA_DO_DIA}::int)` : sql`c.fechada_em at time zone ${FUSO_SQL}`;
 
     // O consumo líquido do insumo por comanda fechada (a saída da venda menos o estorno), agrupado.
     const consumo = (de: string, fim: string, grupo: 'hora' | 'dia' | 'total') =>
       this.db.execute(sql`
-        select ${grupo === 'hora' ? sql`extract(hour from c.fechada_em at time zone ${FUSO_SQL})::int` : grupo === 'dia' ? sql`to_char(c.fechada_em at time zone ${FUSO_SQL}, 'YYYY-MM-DD')` : sql`0`} as g,
+        select ${grupo === 'hora' ? sql`extract(hour from c.fechada_em at time zone ${FUSO_SQL})::int` : grupo === 'dia' ? sql`to_char(${diaDaVenda}, 'YYYY-MM-DD')` : sql`0`} as g,
                coalesce(sum(s.quantidade::numeric - coalesce(est.q, 0)), 0)::float as q
           from comanda c
           join movimento_estoque s
@@ -3426,7 +3521,7 @@ export class MisterFerramentasService {
          where c.tenant_id = ${e.tenantId}::uuid and c.status = 'fechada' ${sqlUnidade('c.unidade_id', loja.atual)}
            and ${noPeriodo('c.fechada_em', de, fim)}
          group by 1 order by 1`);
-    const grupos = linhas(await consumo(`${p.de} 00:00:00`, ate, umDia ? 'hora' : 'dia'));
+    const grupos = linhas(await consumo(doPeriodo.de, doPeriodo.ate, umDia ? 'hora' : 'dia'));
     const total = quantidade(grupos.reduce((a, l) => a + Number(l.q || 0), 0));
 
     // Os produtos vendidos no período (produto e variação) e o consumo de uma unidade de cada, pela ficha.
@@ -3439,7 +3534,7 @@ export class MisterFerramentasService {
           left join produto p on p.id = ci.produto_id and p.tenant_id = c.tenant_id
           left join produto_variacao v on v.id = ci.variacao_id and v.tenant_id = c.tenant_id
          where c.tenant_id = ${e.tenantId}::uuid and c.status = 'fechada' ${sqlUnidade('c.unidade_id', loja.atual)}
-           and ${noPeriodo('c.fechada_em', `${p.de} 00:00:00`, ate)} and ci.produto_id is not null
+           and ${noPeriodo('c.fechada_em', doPeriodo.de, doPeriodo.ate)} and ci.produto_id is not null
          group by ci.produto_id, ci.variacao_id, p.nome, v.nome
          order by q desc limit 80`),
     );
@@ -3461,7 +3556,8 @@ export class MisterFerramentasService {
       const anteriores: number[] = [];
       for (const k of [1, 2, 3, 4]) {
         const dia = somarDias(p.de, -7 * k);
-        const [l] = linhas(await consumo(`${dia} 00:00:00`, ehHoje ? `${dia} ${agora}:59` : `${dia} 23:59:59`, 'total'));
+        const deste = pontas({ de: dia, ate: dia });
+        const [l] = linhas(await consumo(deste.de, deste.ate, 'total'));
         anteriores.push(Number(l?.q ?? 0));
       }
       const c = comparacaoComAsSemanas(total, anteriores);
@@ -3471,7 +3567,8 @@ export class MisterFerramentasService {
     // "compara com outubro": o total do outro período (inteiro: um período fechado no passado).
     let comparado: RelatorioDoInsumo['comparado'] = null;
     if (p2) {
-      const [l] = linhas(await consumo(`${p2.de} 00:00:00`, `${p2.ate} 23:59:59`, 'total'));
+      const outro = recorteDosDias(p2, conta.madrugada);
+      const [l] = linhas(await consumo(outro.de, conta.madrugada ? outro.ate : `${p2.ate} 23:59:59`, 'total'));
       const total2 = quantidade(Number(l?.q ?? 0));
       const dias = Math.round((Date.parse(`${p2.ate}T12:00:00Z`) - Date.parse(`${p2.de}T12:00:00Z`)) / 86_400_000) + 1;
       comparado = { periodo: p2.rotulo, total: total2, dias, diferencaPct: total2 > 0 ? Math.round(((total - total2) / total2) * 100) : null };
@@ -3485,7 +3582,7 @@ export class MisterFerramentasService {
       kg: quilos.kg,
       cercaDeUnidades: quilos.cercaDeUnidades,
       serie: umDia
-        ? { por: 'hora', pontos: seriePorHora(grupos.map((l) => ({ hora: Number(l.g), quantidade: Number(l.q) || 0 }))) }
+        ? { por: 'hora', pontos: seriePorHora(grupos.map((l) => ({ hora: Number(l.g), quantidade: Number(l.q) || 0 })), conta.madrugada) }
         : { por: 'dia', pontos: seriePorDia(grupos.map((l) => ({ dia: String(l.g), quantidade: Number(l.q) || 0 })), p.de, p.ate) },
       deOndeSaiu: origem.produtos,
       outros: origem.outros,
@@ -3524,7 +3621,7 @@ export class MisterFerramentasService {
       if (!l) return { erro: 'Este relatório é de uma loja que você não consulta.' };
       loja = { atual: l.id, nome: l.nome };
     }
-    const hoje = hojeISO();
+    const { hoje } = await this.diasDaLoja(e, loja.atual);
     const p = periodoDaFerramenta({ de: pedido.de, ate: pedido.ate }, hoje);
     if ('erro' in p) return { erro: p.erro };
     let p2: { de: string; ate: string; rotulo: string } | null = null;
@@ -3746,10 +3843,10 @@ export class MisterFerramentasService {
    * guardam. Encomenda fica de fora (o tempo dela não é espera); tempo negativo ou acima de 12 horas é dado torto.
    */
   private async temposDosPedidos(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta> {
-    const p = periodoDaFerramenta(en, hojeISO(), 'hoje');
+    const conta = await this.diasDaLoja(e, loja.atual);
+    const p = periodoDaFerramenta(en, conta.hoje, 'hoje');
     if ('erro' in p) return recusa(p.erro);
-    const ini = `${p.de} 00:00:00`;
-    const fim = `${p.ate} 23:59:59`;
+    const { de: ini, fimExclusivo: fim } = recorteDosDias(p, conta.madrugada);
     /** As três colunas de uma medida (média, os 10% mais lentos, quantos) sobre a coluna de minutos `m` e a de válido `v`. */
     const medida = (nome: string) =>
       sql.raw(`round((avg(m_${nome}) filter (where v_${nome}))::numeric, 1)::float8 as "${nome}Media",
@@ -3777,7 +3874,7 @@ export class MisterFerramentasService {
                      ${entre('entregue', 'pe.criado_em', 'coalesce(pe.entregue_em, pe.concluido_em)', "pe.tipo <> 'retirada'")}
                 from pedido_externo pe
                where pe.tenant_id = ${e.tenantId}::uuid and pe.deleted_at is null and pe.agendamento is null and ${pedidoVale('pe')}
-                 ${sqlUnidadeOuRede('pe.unidade_id', loja.atual)} and ${noPeriodo('pe.criado_em', ini, fim)}
+                 ${sqlUnidadeOuRede('pe.unidade_id', loja.atual)} and ${noPeriodoAte('pe.criado_em', ini, fim)}
             ) x
            group by grouping sets ((canal), ())
            order by canal nulls first`),
@@ -3806,7 +3903,7 @@ export class MisterFerramentasService {
                    ${entre('total', 'pp.criado_em', 'pp.pronto_em')}
               from producao_pedido pp
              where pp.tenant_id = ${e.tenantId}::uuid and pp.destino_tipo = 'kds' and pp.status <> 'cancelado'
-               ${sqlUnidade('pp.unidade_id', loja.atual)} and ${noPeriodo('pp.criado_em', ini, fim)}
+               ${sqlUnidade('pp.unidade_id', loja.atual)} and ${noPeriodoAte('pp.criado_em', ini, fim)}
                and not exists (select 1 from pedido_externo ag where ag.tenant_id = pp.tenant_id and ag.comanda_id = pp.comanda_id and ag.agendamento is not null)
           ) x
          group by grouping sets ((onde), ())
@@ -3975,18 +4072,19 @@ export class MisterFerramentasService {
     const verVendas = this.pode(e, 'cupons') || this.pode(e, 'relatorios_vendas');
     const verItens = this.pode(e, 'cancelamentos');
     if (!verPedidos && !verVendas && !verItens) return recusa(SEM_PERMISSAO);
-    const p = periodoDaFerramenta(en, hojeISO(), 'hoje');
+    const conta = await this.diasDaLoja(e, loja.atual);
+    const p = periodoDaFerramenta(en, conta.hoje, 'hoje');
     if ('erro' in p) return recusa(p.erro);
-    const ini = `${p.de} 00:00:00`;
-    const fim = `${p.ate} 23:59:59`;
+    const pontas = recorteDosDias(p, conta.madrugada);
+    const { de: ini, fimExclusivo: fim } = pontas;
     const dinheiro = (v: unknown) => (e.verValores ? reais(v) : null);
-    const dados: Record<string, unknown> = { loja: loja.nome, periodo: p.rotulo, ...(e.verValores ? {} : { aviso: SEM_VALORES }) };
+    const dados: Record<string, unknown> = { loja: loja.nome, periodo: p.rotulo, ...comoContei(p, conta), ...(e.verValores ? {} : { aviso: SEM_VALORES }) };
 
     if (verPedidos) {
       const quando = 'coalesce(pe.cancelado_em, pe.criado_em)';
       const base = sql`from pedido_externo pe
         where pe.tenant_id = ${e.tenantId}::uuid and pe.status = 'cancelado' and pe.deleted_at is null
-          ${sqlUnidadeOuRede('pe.unidade_id', loja.atual)} and ${noPeriodo(quando, ini, fim)}`;
+          ${sqlUnidadeOuRede('pe.unidade_id', loja.atual)} and ${noPeriodoAte(quando, ini, fim)}`;
       const [total] = linhas(await this.db.execute(sql`select count(*)::int as qtd, coalesce(sum(${brutoPedido('pe')}), 0) as valor ${base}`));
       const porCanal = linhas(await this.db.execute(sql`select pe.canal, count(*)::int as qtd ${base} group by 1 order by 2 desc, 1`));
       const porMotivo = linhas(await this.db.execute(sql`select ${motivoDe('pe')} as motivo, count(*)::int as qtd ${base} group by 1 order by 2 desc, 1 limit 8`));
@@ -4011,7 +4109,7 @@ export class MisterFerramentasService {
       // Só a venda lançada na loja: a do pedido de canal já está na parte de cima.
       const quando = 'coalesce(c.cancelada_em, c.created_at)';
       const onde = sql`c.tenant_id = ${e.tenantId}::uuid and c.status = 'cancelada' ${sqlUnidade('c.unidade_id', loja.atual)}
-          and ${noPeriodo(quando, ini, fim)} and not ${comandaEhDeCanal('c')}`;
+          and ${noPeriodoAte(quando, ini, fim)} and not ${comandaEhDeCanal('c')}`;
       const [total] = linhas(await this.db.execute(sql`select count(*)::int as qtd, coalesce(sum(c.total), 0) as valor from comanda c where ${onde}`));
       const porMotivo = linhas(await this.db.execute(sql`select ${motivoDe('c')} as motivo, count(*)::int as qtd from comanda c where ${onde} group by 1 order by 2 desc, 1 limit 8`));
       const ultimas = linhas(
@@ -4033,7 +4131,7 @@ export class MisterFerramentasService {
     } else dados.vendasCanceladasNaLoja = { aviso: SEM_PERMISSAO };
 
     if (verItens) {
-      const itens = ((await this.vendas.remocoesItens(e.tenantId, p.de, p.ate, loja.atual)) as any[]).sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime());
+      const itens = ((await this.vendas.remocoesItens(e.tenantId, pontas.de, pontas.ate, loja.atual)) as any[]).sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime());
       dados.itensRemovidosDeComandas = {
         removidos: itens.length,
         ...(itens.length >= 300 ? { observacao: 'A lista do Regem para em 300 itens: pode haver mais no período.' } : {}),
@@ -4051,9 +4149,11 @@ export class MisterFerramentasService {
   /** Os caixas: Relatórios › Turnos (`GET /relatorios/turnos`) e as operações de caixa (`GET /relatorios/operacoes-caixa`). */
   private async caixasESangrias(e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta> {
     if (!this.pode(e, 'relatorios_vendas')) return recusa(SEM_PERMISSAO);
+    const conta = await this.diasDaLoja(e, loja.atual);
     const hoje = hojeISO();
-    const p = periodoDaFerramenta(en, hoje, 'hoje');
+    const p = periodoDaFerramenta(en, conta.hoje, 'hoje');
     if ('erro' in p) return recusa(p.erro);
+    const pontas = recorteDosDias(p, conta.madrugada);
     const agora = Date.now();
     const turno = (t: any) => {
       const aberto = t.status === 'aberta';
@@ -4089,11 +4189,11 @@ export class MisterFerramentasService {
     const desde = maisAntigo?.dia ? String(maisAntigo.dia) : null;
     const recentes: any = desde ? await this.relatorios.turnos(e.tenantId, desde < hoje ? desde : hoje, hoje, e.verValores, loja.atual) : { turnos: [] };
     const abertos = ((recentes?.turnos ?? []) as any[]).filter((t) => t.status === 'aberta');
-    const doPeriodo: any = await this.relatorios.turnos(e.tenantId, p.de, p.ate, e.verValores, loja.atual);
+    const doPeriodo: any = await this.relatorios.turnos(e.tenantId, pontas.de, pontas.ate, e.verValores, loja.atual);
     const turnos = (doPeriodo?.turnos ?? []) as any[];
     const fechados = turnos.filter((t) => t.status !== 'aberta');
-    const operacoes: any = await this.relatorios.operacoesCaixa(e.tenantId, p.de, p.ate, e.verValores, loja.atual);
-    const gastos = resumirRetiradas(await lerRetiradas(this.db, { tenantId: e.tenantId, inicio: p.de, fim: p.ate, unidade: loja.atual }), e.verValores);
+    const operacoes: any = await this.relatorios.operacoesCaixa(e.tenantId, pontas.de, pontas.ate, e.verValores, loja.atual);
+    const gastos = resumirRetiradas(await lerRetiradas(this.db, { tenantId: e.tenantId, inicio: pontas.de, fim: pontas.ate, unidade: loja.atual }), e.verValores);
     const parte = (s: SomaDaRetirada) => ({ valor: e.verValores ? s.centavos / 100 : null, retiradas: s.n });
     return {
       ok: true,
@@ -4101,6 +4201,7 @@ export class MisterFerramentasService {
         loja: loja.nome,
         periodo: p.rotulo,
         lidoAs: horaAgora(),
+        ...comoContei(p, conta),
         ...(e.verValores ? {} : { aviso: SEM_VALORES }),
         abertosAgora: abertos.map(turno),
         turnosAbertosNoPeriodo: {
@@ -4773,7 +4874,8 @@ export class MisterFerramentasService {
     const verEscala = this.pode(e, 'escalas');
     const verPonto = this.pode(e, 'ponto_gerencial');
     if (!verEscala && !verPonto) return recusa(SEM_PERMISSAO);
-    const hoje = hojeISO();
+    // À 01:30 de uma loja que fecha às 3h, "quem está hoje" é a equipe da noite que começou ontem.
+    const { hoje } = await this.diasDaLoja(e, loja.atual);
     const d = diaDaFerramenta(en.dia, hoje);
     if ('erro' in d) return recusa(d.erro);
     const dados: Record<string, unknown> = { loja: loja.nome, dia: d.rotulo, ...(d.dia === hoje ? { lidoAs: horaAgora() } : {}) };

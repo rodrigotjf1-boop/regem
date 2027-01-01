@@ -2,10 +2,12 @@ import { sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import { brutoPedido, comandaEhDeCanal, pedidoVale } from '../../common/faturamento';
 import { sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
-import { noFuso, noPeriodo } from '../../common/fuso-sql';
+import { noFuso, noPeriodo, noPeriodoAte } from '../../common/fuso-sql';
 import { MOTIVO_PERDA_CANCELAMENTO } from '../desperdicio/motivos';
 import { sqlDiferencaDaLeitura } from '../contagem/diferenca-da-leitura';
 import { GrupoDoCancelamento, ITENS_DO_PICO, ItemDoPico, LinhaDaContagem, LinhaDoDesperdicio, PARES_DO_PICO, ParDoPico, VIRADA_DO_DIA } from './mister-analises';
+
+import { recorteDosDias } from './mister-expediente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -82,11 +84,11 @@ export async function lerItensDaFaixa(
  */
 export async function lerCancelamentos(
   db: DrizzleDB,
-  o: { tenantId: string; atual: string | null; de: string; ate: string; verPedidos: boolean; verVendas: boolean },
+  o: { tenantId: string; atual: string | null; de: string; ate: string; verPedidos: boolean; verVendas: boolean; madrugada?: boolean },
 ): Promise<{ total: { pedidos: number; centavos: number }; grupos: GrupoDoCancelamento[] }> {
   if (!o.verPedidos && !o.verVendas) return { total: { pedidos: 0, centavos: 0 }, grupos: [] };
-  const ini = `${o.de} 00:00:00`;
-  const fim = `${o.ate} 23:59:59`;
+  // O cancelamento da madrugada é da noite que começou no dia anterior, como a venda dela (`mister-expediente.ts`).
+  const { de: ini, fimExclusivo: fim } = recorteDosDias({ de: `${o.de}`, ate: `${o.ate}` }, o.madrugada === true);
   const quandoPe = 'coalesce(pe.cancelado_em, pe.criado_em)';
   const quandoC = 'coalesce(c.cancelada_em, c.created_at)';
   const partes = [
@@ -95,7 +97,7 @@ export async function lerCancelamentos(
           sql`select left(pe.motivo_cancelamento, 200) as motivo, ${noFuso(quandoPe)} as quando, ${brutoPedido('pe')} as valor
                 from pedido_externo pe
                where pe.tenant_id = ${o.tenantId} and pe.status = 'cancelado' and pe.deleted_at is null
-                 ${sqlUnidadeOuRede('pe.unidade_id', o.atual)} and ${noPeriodo(quandoPe, ini, fim)}`,
+                 ${sqlUnidadeOuRede('pe.unidade_id', o.atual)} and ${noPeriodoAte(quandoPe, ini, fim)}`,
         ]
       : []),
     ...(o.verVendas
@@ -103,14 +105,14 @@ export async function lerCancelamentos(
           sql`select left(c.motivo_cancelamento, 200) as motivo, ${noFuso(quandoC)} as quando, coalesce(c.total, 0) as valor
                 from comanda c
                where c.tenant_id = ${o.tenantId} and c.status = 'cancelada' ${sqlUnidade('c.unidade_id', o.atual)}
-                 and ${noPeriodo(quandoC, ini, fim)} and not ${comandaEhDeCanal('c')}`,
+                 and ${noPeriodoAte(quandoC, ini, fim)} and not ${comandaEhDeCanal('c')}`,
         ]
       : []),
   ];
   const uniao = sql.join(partes, sql` union all `);
   const tot = await db.execute(sql`select count(*)::int as pedidos, coalesce(sum(round(valor * 100)), 0)::bigint as centavos from (${uniao}) x`);
   const grupos = await db.execute(sql`
-      select motivo, extract(dow from quando)::int as dow, extract(hour from quando)::int as hora,
+      select motivo, extract(dow from quando - make_interval(hours => ${o.madrugada ? VIRADA_DO_DIA : 0}::int))::int as dow, extract(hour from quando)::int as hora,
              count(*)::int as pedidos, coalesce(sum(round(valor * 100)), 0)::bigint as centavos
         from (${uniao}) x
        group by 1, 2, 3
