@@ -2,6 +2,8 @@
 // meio de uma conversa em português, e "retirada na loja then" apareceu na avaliação. É raro (uma vez em uma semana), mas o cliente
 // brasileiro não entende. A frase inteira em inglês sai; o "then" solto vira "então". O que está entre aspas, em negrito ou em link
 // não conta (nome de lanche, título de botão), e quem escreve em inglês continua recebendo a resposta em inglês.
+// Na rodada de 01/01/2027, 01h58 (G5), passou o raciocínio da IA: "Wait, I should not invent the name; the placeholder [nome] should be
+// used. Corrected reply below." — 5 das 13 palavras estavam na lista. Entraram as que a IA usa para falar consigo mesma.
 
 import { frasesDaLinha } from './atendente.regras';
 
@@ -10,7 +12,9 @@ const INGLES = new Set(
   (
     'the and you your yours just tap click please here this that these those is are was were will would can could should have has had with from ' +
     'what when where which who how then than them they we our let know now thanks thank hello want need sorry button below above order confirm ' +
-    'it its got get send sent ready pickup if but not any about after before right sure okay'
+    'it its got get send sent ready pickup if but not any about after before right sure okay ' +
+    'wait i be been being name placeholder use used using reply answer response message correct corrected correction actually instead however ' +
+    'because since must may might only there invent customer user tool instruction instructions say said tell ask asked already still does did my'
   ).split(' '),
 );
 /** Palavras curtas que toda frase em português tem. */
@@ -23,10 +27,11 @@ const PORTUGUES = new Set(
 
 const palavras = (t: string): string[] => t.toLowerCase().match(/\p{L}+/gu) ?? [];
 
-/** O texto sem o que é citação: aspas, negrito, itálico e link. */
+/** O texto sem o que é citação: aspas, negrito, itálico, link e a marca do véu ("[nome]"). */
 const semCitacao = (t: string): string =>
   t
     .replace(/https?:\/\/\S+/giu, ' ')
+    .replace(/\[[^\]\n]{1,20}\]/gu, ' ')
     .replace(/"[^"\n]*"|“[^”\n]*”|\*[^*\n]+\*|_[^_\n]+_/gu, ' ');
 
 /**

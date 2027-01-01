@@ -929,7 +929,7 @@ export function tirarFalaDeBastidor(texto: string): string {
 
 /** O parágrafo em que a IA se interrompe para refazer o que acabou de escrever ("Hmm, espera: não posso…", "Versão corrigida:"). */
 const SE_INTERROMPE =
-  /^\s*(?:(?:h+u*m+|opa|ops|eita|ah|ih|oh|n[aã]o)\s*[,.…!—–-]*\s*)?(?:(?:espera|espere|pera|per[aá]\s?[ií]|calma)\s*[:,.…!—–-]|(?:corrijo|corrigindo|refazendo|reescrevendo|reescrevo|(?:vers[aã]o|mensagem|resposta)\s+(?:corrigida|final|revisada))\s*:)/iu;
+  /^\s*(?:(?:h+u*m+|opa|ops|eita|ah|ih|oh|n[aã]o)\s*[,.…!—–-]*\s*)?(?:(?:espera|espere|pera|per[aá]\s?[ií]|calma|wait|hold\s+on|actually)\s*[:,.…!—–-]|(?:corrijo|corrigindo|refazendo|reescrevendo|reescrevo|correction|(?:vers[aã]o|mensagem|resposta)\s+(?:corrigida|final|revisada))\s*:|(?:corrected|revised|final)\s+(?:reply|response|answer|message|version)(?!\p{L}))/iu;
 const palavrasDe = (s: string) =>
   new Set(
     s
@@ -945,7 +945,7 @@ const palavrasDe = (s: string) =>
  * taxa é R$ 6,00" fica como veio, senão o tempo se perderia.
  */
 const VERSAO_CORRIGIDA =
-  /^\s*(?:corre[cç][aã]o|corrijo|corrigindo|refazendo|reescrevendo|reescrevo|(?:vers[aã]o|mensagem|resposta)\s+(?:corrigida|final|revisada))\s*:\s*(?=\S)/iu;
+  /^\s*(?:corre[cç][aã]o|corrijo|corrigindo|refazendo|reescrevendo|reescrevo|(?:vers[aã]o|mensagem|resposta)\s+(?:corrigida|final|revisada)|correction|(?:corrected|revised|final)\s+(?:reply|response|answer|message|version))\s*:\s*(?=\S)/iu;
 function aVersaoCorrigida(linhas: string[]): string | null {
   const i = linhas.map((l, j) => (j > 0 && VERSAO_CORRIGIDA.test(l) ? j : -1)).reduce((a, b) => Math.max(a, b), -1);
   if (i < 0) return null;
@@ -979,6 +979,21 @@ export function tirarORascunho(texto: string): string {
   const depois = [...palavrasDe(blocos.slice(i + 1).join(' '))];
   if (!depois.length || depois.filter((p) => antes.has(p)).length < depois.length / 2) return t;
   return [...linhas.filter((l) => REA.test(l)), blocos.slice(i + 1).join('\n\n').trim(), ...linhas.filter((l) => OPC.test(l))].join('\n');
+}
+
+/**
+ * A PERGUNTA A SI MESMO (E2 da rodada de 01/01/2027, 01h58): "Anotado, Beatriz? Não, este contato é de representante, então: chamei alguém
+ * da equipe" — a IA ia usar o nome do contato, desistiu e deixou a hesitação na resposta. A abertura que só confirma ("Anotado", "Certo")
+ * com o nome e "?", seguida de "Não, …:", sai inteira; fica o que vem depois dos dois-pontos. A pergunta de verdade ("Tem bacon, Ana? Não, ele
+ * vem assim: …") não começa por essas palavras e fica.
+ */
+const PERGUNTA_A_SI_MESMO =
+  /^(\s*)(?:anotad[oa]|certo|entendi|entendido|combinado|perfeito|pronto|prontinho|ok|claro|beleza|feito|pode\s+deixar|oi|ol[aá]),\s+\p{L}+\?\s+n[aã]o,\s+[^.!?:\n]{1,100}:\s+(?=\S+\s+\S+\s+\S)/iu;
+export function tirarAPerguntaASiMesmo(texto: string): string {
+  return String(texto ?? '')
+    .split('\n')
+    .map((l) => (OPC.test(l) || REA.test(l) || !PERGUNTA_A_SI_MESMO.test(l) ? l : comMaiuscula(l.replace(PERGUNTA_A_SI_MESMO, '$1'))))
+    .join('\n');
 }
 
 /**

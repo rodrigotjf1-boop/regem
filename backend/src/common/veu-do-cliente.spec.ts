@@ -1,4 +1,4 @@
-import { veuDoCliente } from './veu-do-cliente';
+import { AVISO_DO_VEU, trocarONomeInventado, veuDoCliente } from './veu-do-cliente';
 
 // O véu do cliente no chat do iFood e da 99 (D-AG-33; Q13): o que a IA lê, e a volta do dado no que ela escreve.
 describe('veuDoCliente', () => {
@@ -83,6 +83,45 @@ describe('veuDoCliente', () => {
     const veu = veuDoCliente('Cliente');
     expect(veu.nome).toBeNull();
     expect(veu.cobrir('o cliente quer saber do pedido')).toBe('o cliente quer saber do pedido');
+  });
+
+  // G3 da rodada de 31/12/2026 e G5 da de 01/01/2027: a IA chamou a cliente de "Ana", nome que não estava em lugar nenhum.
+  describe('o nome que a IA inventou', () => {
+    const lido = ['O cliente se chama [nome].', 'quero troco pra 100', 'entregador: Paulo'];
+
+    it.each([
+      ['Pode deixar, Ana! O troco já está registrado.', 'Pode deixar, [nome]! O troco já está registrado.'],
+      ['Ele ficou registrado para a loja. Bom jantar, Ana!', 'Ele ficou registrado para a loja. Bom jantar, [nome]!'],
+      ['Entendi, José. Vou passar o recado.', 'Entendi, [nome]. Vou passar o recado.'],
+      ['Oi, Beatriz, o pedido saiu às 20h.', 'Oi, [nome], o pedido saiu às 20h.'],
+      ['REACAO: ❤️\nObrigada, Ana!', 'REACAO: ❤️\nObrigada, [nome]!'],
+    ])('vira a marca: %s', (texto, esperado) => expect(trocarONomeInventado(texto, lido, '[nome]')).toBe(esperado));
+
+    it('a marca volta com o nome certo; sem o nome da plataforma, a frase fica sem nome', () => {
+      const veu = veuDoCliente('Fernanda');
+      expect(veu.descobrir(trocarONomeInventado('Pode deixar, Ana! Bom pedido, Ana!', lido, veu.nome))).toBe('Pode deixar, Fernanda! Bom pedido, Fernanda!');
+      expect(trocarONomeInventado('Pode deixar, Ana! Já anotei.', lido, null)).toBe('Pode deixar! Já anotei.');
+    });
+
+    it.each([
+      'Pode deixar, [nome]! Já anotei.',
+      'Quem leva é o nosso entregador, Paulo!', // lido na consulta
+      'Obrigado pelo pedido, Cliente!',
+      'Está tudo certo, Obrigada!',
+      'Certo, Coca-Cola de 2 litros.',
+      'Entendi, Rua das Flores está na área.',
+      'O pedido tem X-Bacon, Batata e Coca.',
+      'Quem recebe é a Ana, certo?',
+      'Chega até as 21h, Ana recebe na portaria.',
+      'OPCOES: Sim | Não',
+    ])('fica como está: %s', (texto) => expect(trocarONomeInventado(texto, lido, '[nome]')).toBe(texto));
+
+    it('o nome que o cliente escreveu (quem vai receber) fica', () => {
+      expect(trocarONomeInventado('Anotado, Júlia!', ['aqui é a julia, mulher dele'], '[nome]')).toBe('Anotado, Júlia!');
+      expect(trocarONomeInventado('', [null, undefined], null)).toBe('');
+    });
+
+    it('a IA é avisada', () => expect(AVISO_DO_VEU).toContain('nunca escreva um nome que não está nesta conversa'));
   });
 
   it('cobre o retorno de uma ferramenta sem mexer no que não é texto, e aguenta texto comprido', () => {

@@ -285,6 +285,34 @@ describe('o atendente dentro do Regem', () => {
     expect(JSON.stringify(w.perguntas)).not.toContain('escreva a marca igual');
   });
 
+  // G5 da rodada de 01/01/2027, 01h58: no chat da plataforma a IA não lê o nome. Ela inventou "Ana" e pensou em inglês na própria resposta.
+  it('no chat do iFood e da 99, o nome que a IA inventou vira o do cliente, e o raciocínio dela não sai', async () => {
+    const doChat = (nome: string) => ({
+      provedor: 'instagram',
+      tenantId: EMPRESA,
+      instancia: 'chat:6f1c2a9e-1d2b-4c3d-8e9f-0a1b2c3d4e5f',
+      de: 'chat:6f1c2a9e-1d2b-4c3d-8e9f-0a1b2c3d4e5f',
+      nome,
+      tipo: 'text',
+      texto: 'troco para 100',
+      mensagemId: 'c2',
+      cardapioToken: 'tok',
+      conversa: null,
+      plataforma: 'ifood',
+      pedido: { numero: '6838', status: 'em_producao', situacao: 'em preparo' },
+    });
+    const g5 =
+      'Pode deixar, Ana! O troco para R$ 100,00 já está registrado no seu pedido. Obrigada e bom pedido!\n\nWait, I should not invent the name; the placeholder [nome] should be used. Corrected reply below.';
+    const contexto = { ok: false, motivo: 'chat_da_plataforma', mensagem: 'Use o campo pedido da mensagem' };
+    const m = montar([texto(g5)], { contexto });
+    await m.servico.responder(doChat('Fernanda'));
+    expect(m.respondidos[0].texto).toBe('Pode deixar, Fernanda! O troco para R$ 100,00 já está registrado no seu pedido. Obrigada e bom pedido!');
+    // A plataforma não mandou o nome: sai sem nome nenhum.
+    const s = montar([texto(g5)], { contexto });
+    await s.servico.responder(doChat('Cliente'));
+    expect(s.respondidos[0].texto).toBe('Pode deixar! O troco para R$ 100,00 já está registrado no seu pedido. Obrigada e bom pedido!');
+  });
+
   it('Q1 (a avaliação): a IA da resposta pode vir de fora — a chave da distribuição, sem passar pela IA da empresa', async () => {
     const m = montar([]); // a IA da empresa não tem resposta nenhuma: se fosse chamada, lançaria
     const pedidas: any[] = [];

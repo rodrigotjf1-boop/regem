@@ -28,6 +28,7 @@ import {
   porOLinkDeAcompanhar,
   querAcompanhar,
   semACorrecaoDeBastidor,
+  tirarAPerguntaASiMesmo,
   tirarORascunho,
   trocarAFerramentaPeloSistema,
   prepararResposta,
@@ -2118,6 +2119,41 @@ describe('ERR-2158: o número responde ao último menu que o cliente viu, també
     expect(soConfirmouOResumo('sim', { pedido: { proximo: { campo: 'confirmar' } } }, doResumo)).toBe(false);
     expect(soConfirmouOResumo('sim', confirmado, vez('Quer que eu troque para cartão?\nOPCOES: Sim | Não'))).toBe(false);
     expect(soConfirmouOResumo('sim', null, undefined)).toBe(false);
+  });
+});
+
+describe('a rodada das 01h58 de 01/01/2027: a IA pensou em voz alta', () => {
+  it('E2: a pergunta a si mesma sai, e fica o que ela decidiu dizer', () => {
+    expect(tirarAPerguntaASiMesmo('Anotado, Beatriz? Não, este contato é de representante, então: chamei alguém da equipe para ver com você.')).toBe(
+      'Chamei alguém da equipe para ver com você.',
+    );
+    expect(tirarAPerguntaASiMesmo('REACAO: 👍\nCerto, Marcos? Não, ele já tem o pedido, então: o pedido nº 12 saiu às 20h.\nOPCOES: Ok | Falar com a loja')).toBe(
+      'REACAO: 👍\nO pedido nº 12 saiu às 20h.\nOPCOES: Ok | Falar com a loja',
+    );
+  });
+
+  it('E2: a pergunta ao cliente e a resposta a ele ficam como vieram', () => {
+    for (const t of [
+      'Anotado, Beatriz! Chamei alguém da equipe.',
+      'Tudo bem, Beatriz? O pedido saiu às 20h.',
+      'Tem bacon, Beatriz? Não, este lanche vem só com queijo.',
+      'Tem bacon, Beatriz? Não, este lanche vem assim: pão, queijo e salada.',
+      'Não, a taxa não muda: continua R$ 5,00 para o Centro.',
+      'Quer trocar? Não, sem problema: fica como está no pedido.',
+      'OPCOES: Sim | Não',
+      '',
+    ])
+      expect(tirarAPerguntaASiMesmo(t)).toBe(t);
+  });
+
+  it('G5: a resposta reescrita depois do aviso em inglês sai uma vez só', () => {
+    const antes = 'Pode deixar, Ana! O troco para R$ 100,00 já está registrado no seu pedido. Obrigada e bom pedido!';
+    const depois = 'Pode deixar! O troco para R$ 100,00 já está registrado no seu pedido. Obrigada!';
+    expect(tirarORascunho(`${antes}\n\nWait, I should not invent the name. Corrected reply below.\n\n${depois}`)).toBe(depois);
+    expect(tirarORascunho(`${antes}\nCorrected reply: ${depois}`)).toBe(depois);
+    // Sem a versão nova, o rascunho não é com ela: a frase em inglês sai no `tirarOIngles`.
+    const so = `${antes}\n\nWait, I should not invent the name. Corrected reply below.`;
+    expect(tirarORascunho(so)).toBe(so);
   });
 });
 
