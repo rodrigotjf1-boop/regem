@@ -210,10 +210,16 @@ caso('os 8 ajustes da tela levam os campos que o servidor lê', () => {
   assert.deepEqual(campos.map((c) => c[2]).sort(), [...colunas.matchAll(/(\w+): '/g)].map((c) => c[1]).sort());
 });
 caso('toda tela que cancela a retirada pronta manda o motivo e o `naoRetirou`', () => {
-  for (const p of [['app', 'pdv', 'retirada', 'page.tsx'], ['components', 'delivery', 'pedido-detalhe.tsx'], ['components', 'atendimento', 'retirada-do-caso.tsx']]) {
+  for (const p of [['app', 'pdv', 'retirada', 'page.tsx'], ['components', 'delivery', 'cancelar-pedido.tsx'], ['components', 'atendimento', 'retirada-do-caso.tsx']]) {
     const t = ler(...p);
     assert.ok(t.includes('useMotivoDoCancelamento('), p.join('/'));
     assert.match(t, /cancelarDelivery\([\s\S]{0,260}naoRetirou/, p.join('/'));
+  }
+  // O Painel e Delivery › Cupons cancelam pela peça comum (02/01/2027), nunca por um formulário próprio.
+  for (const nome of ['pedido-detalhe.tsx', 'relatorio-pedido-gaveta.tsx']) {
+    const t = ler('components', 'delivery', nome);
+    assert.ok(t.includes("from './cancelar-pedido'") || t.includes("from '@/components/delivery/cancelar-pedido'"), nome);
+    assert.ok(!t.includes('cancelarDelivery('), `${nome}: cancela fora da peça comum`);
   }
 });
 
