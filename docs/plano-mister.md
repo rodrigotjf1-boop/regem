@@ -3626,6 +3626,9 @@ código cumpre e a IA não muda. Cada uma responde "pode?"; nenhuma responde "in
     o aviso `enxurrada_de_avisos`, um por empresa, só com as contagens e os assuntos.
   - O que foi segurado continua aberto no Regem, com o motivo na trilha ("segurado: muitos avisos de uma vez para a mesma
     pessoa"). Não sai depois, aos poucos.
+  - **Um assunto só não gasta o teto dos outros (02/01/2027, ERR-2198):** até a 3ª mensagem do mesmo assunto em 24 horas, vale o
+    teto inteiro; da 4ª em diante, aquele assunto para em 9 na hora e 30 no dia. As vagas que sobram esperam os outros: o
+    boleto que vence, o resumo do dia. O total continua 12 e 40.
   - O lembrete que a própria pessoa marcou conta, mas nunca é segurado.
   - Sem a tabela, ou com o banco recusando a conta, a mensagem **sai**: a trava não pode ser o motivo de um aviso não chegar.
 - **O aviso obrigatório (D-AG-15):** `servidor_sem_sinal` (com pedido esperando), `telefone_ligado`, `acesso_encerrado`,

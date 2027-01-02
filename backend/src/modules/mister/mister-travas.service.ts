@@ -121,11 +121,12 @@ export class MisterTravasService implements OnModuleInit {
           await tx.execute(sql`
             select count(*) filter (where decisao = 'agora' and not obrigatorio and em > clock_timestamp() - interval '1 hour')::int as "naHora",
                    count(*) filter (where decisao = 'agora' and not obrigatorio)::int as "noDia",
+                   count(*) filter (where decisao = 'agora' and not obrigatorio and origem = ${p.origem} and assunto = ${p.assunto.slice(0, 60)})::int as "doAssunto",
                    coalesce(bool_or(avisou and em > clock_timestamp() - make_interval(hours => ${HORAS_DO_EPISODIO}::int)), false) as "jaAvisou"
               from mister_diario
              where tenant_id = ${p.tenantId}::uuid and colaborador_id = ${p.colaboradorId}::uuid and em > clock_timestamp() - interval '24 hours'`),
         );
-        if (!p.nuncaSegura) barrou = tetoQueBarra({ naHora: Number(c?.naHora) || 0, noDia: Number(c?.noDia) || 0 });
+        if (!p.nuncaSegura) barrou = tetoQueBarra({ naHora: Number(c?.naHora) || 0, noDia: Number(c?.noDia) || 0, doAssunto: Number(c?.doAssunto) || 0 });
         avisar = !!barrou && !!p.aviso && !c?.jaAvisou;
       }
       const [l] = linhas(

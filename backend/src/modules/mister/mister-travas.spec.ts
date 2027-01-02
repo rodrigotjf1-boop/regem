@@ -7,9 +7,11 @@ import { MisterTravasService } from './mister-travas.service';
 import {
   AVISOS_OBRIGATORIOS,
   DIARIO_GUARDA_DIAS,
+  PRIMEIRAS_DO_ASSUNTO,
   TETO_POR_DIA,
   TETO_POR_HORA,
   TEXTOS_DAS_TRAVAS,
+  VAGAS_DOS_OUTROS,
   ehAvisoObrigatorio,
   tetoQueBarra,
   veNaTela,
@@ -21,11 +23,20 @@ import {
 describe('Mister — o teto contra enxurrada', () => {
   it('12 por hora e 40 em 24 horas: a 12ª e a 40ª saem, a seguinte não; a hora é dita antes do dia', () => {
     expect([TETO_POR_HORA, TETO_POR_DIA]).toEqual([12, 40]);
-    expect(tetoQueBarra({ naHora: 0, noDia: 0 })).toBeNull();
-    expect(tetoQueBarra({ naHora: 11, noDia: 39 })).toBeNull();
-    expect(tetoQueBarra({ naHora: 12, noDia: 12 })).toBe('teto_hora');
-    expect(tetoQueBarra({ naHora: 3, noDia: 40 })).toBe('teto_dia');
-    expect(tetoQueBarra({ naHora: 12, noDia: 40 })).toBe('teto_hora');
+    expect(tetoQueBarra({ naHora: 0, noDia: 0, doAssunto: 0 })).toBeNull();
+    expect(tetoQueBarra({ naHora: 11, noDia: 39, doAssunto: 0 })).toBeNull();
+    expect(tetoQueBarra({ naHora: 12, noDia: 12, doAssunto: 0 })).toBe('teto_hora');
+    expect(tetoQueBarra({ naHora: 3, noDia: 40, doAssunto: 0 })).toBe('teto_dia');
+    expect(tetoQueBarra({ naHora: 12, noDia: 40, doAssunto: 0 })).toBe('teto_hora');
+  });
+
+  it('um assunto só não gasta o teto dos outros: até a 3ª usa o teto inteiro; a 4ª do mesmo assunto para em 9 na hora e 30 no dia', () => {
+    expect([PRIMEIRAS_DO_ASSUNTO, VAGAS_DOS_OUTROS]).toEqual([3, { hora: 3, dia: 10 }]);
+    // A 3ª do assunto (2 já saíram) ainda usa o teto inteiro; a 4ª, não.
+    expect([2, 3].map((doAssunto) => tetoQueBarra({ naHora: 9, noDia: 9, doAssunto }))).toEqual([null, 'teto_hora']);
+    expect([2, 3].map((doAssunto) => tetoQueBarra({ naHora: 0, noDia: 30, doAssunto }))).toEqual([null, 'teto_dia']);
+    // Uma antes do limite do repetido, ele ainda sai.
+    expect(tetoQueBarra({ naHora: 8, noDia: 29, doAssunto: 29 })).toBeNull();
   });
 
   it('sem a tabela, ou com o banco recusando a conta, a mensagem SAI — a trava nunca é o motivo de um aviso não chegar', async () => {

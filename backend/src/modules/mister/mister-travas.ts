@@ -5,6 +5,8 @@
 //    conta própria — a resposta ao que a pessoa pergunta não conta. Não é cota de avisos: fica acima do uso normal e existe
 //    para o dia em que um defeito ou um ataque tentar mandar cem. Passou: segura, manda UMA mensagem dizendo isso e o suporte
 //    da DMS fica sabendo. O que foi segurado continua aberto no Regem; não sai depois, aos poucos.
+//    Um assunto só não gasta o teto dos outros (ERR-2198): a partir da 4ª mensagem do mesmo assunto em 24 horas, ele só
+//    usa a parte comum (9 na hora, 30 no dia), e as vagas que sobram esperam quem ainda não falou — o boleto, o resumo.
 //  • O AVISO OBRIGATÓRIO (D-AG-15, o "piso"): a lista curta que nada cala. Não conta no teto, não é segurado por ele e o texto
 //    é sempre o do código (a IA não escreve nem reescreve). Item novo nesta lista só com decisão do dono.
 //  • PARAR AVISOS vale até para o obrigatório: nada vai ao WhatsApp da pessoa. O obrigatório vai então à tela do Regem (só
@@ -13,6 +15,10 @@
 
 export const TETO_POR_HORA = 12;
 export const TETO_POR_DIA = 40;
+/** Quantas do mesmo assunto, em 24 horas, ainda usam o teto inteiro. Depois delas, o assunto é "repetido". */
+export const PRIMEIRAS_DO_ASSUNTO = 3;
+/** As vagas do teto que o assunto repetido não usa: ficam para os outros assuntos da mesma pessoa. */
+export const VAGAS_DOS_OUTROS = { hora: 3, dia: 10 } as const;
 /** Um aviso de "segurei os próximos" por episódio: enquanto houver um nas últimas 24 horas, não sai outro. */
 export const HORAS_DO_EPISODIO = 24;
 /** Quanto o diário guarda (D-AG-43). O gatilho da mig 592 recusa apagar antes disso. */
@@ -65,10 +71,14 @@ export const AVISOS_OBRIGATORIOS = [
 ] as const;
 export const ehAvisoObrigatorio = (tipo: unknown): boolean => (AVISOS_OBRIGATORIOS as readonly string[]).includes(String(tipo));
 
-/** Quantas já saíram para a pessoa (sem as obrigatórias) → o que barra a próxima, ou null quando ela pode sair. */
-export function tetoQueBarra(jaSairam: { naHora: number; noDia: number }): Exclude<Barrou, 'pausa'> | null {
-  if (jaSairam.naHora >= TETO_POR_HORA) return 'teto_hora';
-  if (jaSairam.noDia >= TETO_POR_DIA) return 'teto_dia';
+/**
+ * Quantas já saíram para a pessoa (sem as obrigatórias) → o que barra a próxima, ou null quando ela pode sair. `doAssunto` são
+ * as que saíram do MESMO assunto nas 24 horas: o repetido para antes, e deixa as vagas dos outros.
+ */
+export function tetoQueBarra(jaSairam: { naHora: number; noDia: number; doAssunto: number }): Exclude<Barrou, 'pausa'> | null {
+  const repetido = jaSairam.doAssunto >= PRIMEIRAS_DO_ASSUNTO;
+  if (jaSairam.naHora >= TETO_POR_HORA - (repetido ? VAGAS_DOS_OUTROS.hora : 0)) return 'teto_hora';
+  if (jaSairam.noDia >= TETO_POR_DIA - (repetido ? VAGAS_DOS_OUTROS.dia : 0)) return 'teto_dia';
   return null;
 }
 
