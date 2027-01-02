@@ -15203,7 +15203,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
                 }
               }
             }
@@ -15291,6 +15294,14 @@
           {
             "name": "senha",
             "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lista",
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -16296,6 +16307,29 @@
     "/api/v1/delivery/pedidos/{id}/linha-do-tempo": {
       "get": {
         "operationId": "DeliveryController_linhaDoTempo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Delivery"
+        ]
+      }
+    },
+    "/api/v1/delivery/pedidos/{id}/volta-no-pix": {
+      "get": {
+        "operationId": "DeliveryController_voltaNoPix",
         "parameters": [
           {
             "name": "id",
