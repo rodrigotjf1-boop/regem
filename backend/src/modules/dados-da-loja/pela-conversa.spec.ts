@@ -14,8 +14,10 @@ const TODAS: [string, RespostaDoPedido][] = [
   ['a cópia', perguntarSePode('copia', 'cliente')],
   ['corrigir', perguntarSePode('corrigir', 'cliente')],
   ['apagar, de quem mandou ficha', perguntarSePode('apagar', 'candidato')],
-  ['anotado', anotado()],
-  ['já anotado', jaAnotado()],
+  ['anotado', anotado('apagar')],
+  ['já anotado', jaAnotado('apagar')],
+  ['anotada a cópia', anotado('copia')],
+  ['já anotada a cópia', jaAnotado('copia')],
   ['sair das ofertas', sairDasOfertas()],
   ['fora daqui', foraDaqui()],
   ['sem anotar', semAnotar('falha')],
@@ -73,14 +75,24 @@ describe('o que volta para a IA', () => {
   });
 
   it('só está anotado quando gravou: agora ou antes', () => {
-    expect(TODAS.filter(([, r]) => r.anotado).map(([n]) => n)).toEqual(['anotado', 'já anotado']);
+    expect(TODAS.filter(([, r]) => r.anotado).map(([n]) => n)).toEqual(['anotado', 'já anotado', 'anotada a cópia', 'já anotada a cópia']);
     expect(TODAS.filter(([, r]) => !r.ok).map(([n]) => n)).toEqual(['fora daqui', 'sem anotar']);
     for (const [, r] of TODAS.filter(([, x]) => !x.anotado)) expect(`${r.paraOCliente ?? ''}`).not.toMatch(/\banotei\b|está anotado/i);
   });
 
   it('o prazo dito é o da lei', () => {
     expect(DIAS_DA_LEI).toBe(15);
-    for (const r of [oferecerOCardapio(), perguntarSePode('copia', 'cliente'), anotado(), jaAnotado()]) expect(r.paraOCliente).toContain('em até 15 dias');
+    for (const r of [oferecerOCardapio(), perguntarSePode('copia', 'cliente'), anotado('apagar'), anotado('copia'), jaAnotado('copia')]) expect(r.paraOCliente).toContain('em até 15 dias');
+  });
+
+  // E9 da avaliação de 02/01/2027 (ERR-2200): "pode confirmar que vou receber a cópia?" ouviu "não consigo confirmar", quatro vezes.
+  it('a cópia é entregue, e a IA sabe dizer que sim em toda volta; quem quer apagar não ouve de cópia', () => {
+    for (const r of [perguntarSePode('copia', 'cliente'), anotado('copia')]) expect(r.paraOCliente).toContain('entrega a cópia do que tiver no seu nome, ou diz que não tem nada');
+    for (const r of [perguntarSePode('copia', 'cliente'), anotado('copia'), jaAnotado('copia')]) {
+      expect(r.orientacao).toContain('responda que sim');
+      expect(r.orientacao).toContain('Nunca diga que não consegue confirmar a entrega');
+    }
+    for (const r of [perguntarSePode('apagar', 'cliente'), perguntarSePode('corrigir', 'cliente'), anotado('apagar'), jaAnotado('corrigir')]) expect(JSON.stringify(r)).not.toContain('cópia');
   });
 
   it('a oferta do cardápio leva o caminho inteiro, o que fica guardado e a escolha; o link vai no fim, sem opções', () => {

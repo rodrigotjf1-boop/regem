@@ -61,6 +61,11 @@ export interface RespostaDoPedido {
 }
 
 const CONFERE_E_RESPONDE = `confere que é você e responde por aqui em até ${DIAS_DA_LEI} dias.`;
+/** A cópia é entregue (CD-7: no papel, na loja, ou num link com código); nem aqui se diz se há algo guardado no nome de quem pede (ERR-2200). */
+const CONFERE_E_ENTREGA = `confere que é você e, em até ${DIAS_DA_LEI} dias, entrega a cópia do que tiver no seu nome, ou diz que não tem nada.`;
+const VAI_RECEBER =
+  ' Se ele perguntar se vai mesmo receber, responda que sim: a loja confere que é ele e entrega a cópia do que tiver no nome dele, no papel ou por um link com código, '
+  + 'ou diz que não tem nada. Nunca diga que não consegue confirmar a entrega, e não repita o prazo que já disse.';
 const A_NOTA_FICA = 'A nota fiscal fica guardada, porque a lei manda.';
 const COMO_VEIO = 'Mande o texto de paraOCliente como veio';
 const SO_COM_O_SIM = 'Nada foi anotado ainda.';
@@ -85,7 +90,7 @@ export const oferecerOCardapio = (): RespostaDoPedido => ({
 
 const PERGUNTA: Record<Exclude<QuerPelaConversa, 'ofertas'>, string> = {
   apagar: `A loja pode apagar. Ela ${CONFERE_E_RESPONDE} ${A_NOTA_FICA} Posso anotar o seu pedido?`,
-  copia: `Quem responde isso é a loja. Ela ${CONFERE_E_RESPONDE} Posso anotar o seu pedido?`,
+  copia: `A loja pode entregar uma cópia. Ela ${CONFERE_E_ENTREGA} Posso anotar o seu pedido?`,
   corrigir: `Quem corrige é a loja. Ela ${CONFERE_E_RESPONDE} Me conte o que está errado e como fica o certo, que eu anoto o pedido.`,
 };
 /** Quem mandou ficha ou trabalha na loja: o que sai e o que a lei manda guardar é outra conta, e quem diz é a loja. */
@@ -96,21 +101,21 @@ export const perguntarSePode = (quer: Exclude<QuerPelaConversa, 'ofertas'>, quem
   paraOCliente: quem === 'cliente' || quer !== 'apagar' ? PERGUNTA[quer] : PERGUNTA_DE_QUEM_NAO_E_CLIENTE,
   orientacao: quer === 'corrigir'
     ? `${COMO_VEIO}, sem OPCOES. ${SO_COM_O_SIM} Quando ele contar o que corrigir, ${DE_NOVO}.`
-    : `${COMO_VEIO} e termine com a linha OPCOES: Pode anotar | Agora não. ${SO_COM_O_SIM} Só com o sim dele, ${DE_NOVO}.`,
+    : `${COMO_VEIO} e termine com a linha OPCOES: Pode anotar | Agora não. ${SO_COM_O_SIM} Só com o sim dele, ${DE_NOVO}.${quer === 'copia' ? VAI_RECEBER : ''}`,
 });
 
-export const anotado = (o: { simulado?: true } = {}): RespostaDoPedido => ({
+export const anotado = (quer: QuerPelaConversa, o: { simulado?: true } = {}): RespostaDoPedido => ({
   ok: true, anotado: true, ...o,
-  paraOCliente: `Combinado. Anotei o seu pedido. A loja ${CONFERE_E_RESPONDE}`,
+  paraOCliente: `Combinado. Anotei o seu pedido. A loja ${quer === 'copia' ? `${CONFERE_E_ENTREGA} A resposta vem por aqui.` : CONFERE_E_RESPONDE}`,
   orientacao:
     `${COMO_VEIO} e siga ajudando no que ele precisar. Não diga se ele tem cadastro nem o que a loja tem dele, não peça documento, foto, CPF nem código, e não `
-    + `chame a equipe por isto.${o.simulado ? ' É uma conversa de teste: nada foi gravado.' : ''}`,
+    + `chame a equipe por isto.${quer === 'copia' ? VAI_RECEBER : ''}${o.simulado ? ' É uma conversa de teste: nada foi gravado.' : ''}`,
 });
 
-export const jaAnotado = (): RespostaDoPedido => ({
+export const jaAnotado = (quer: QuerPelaConversa): RespostaDoPedido => ({
   ok: true, anotado: true,
   paraOCliente: `O seu pedido já está anotado. A loja responde por aqui em até ${DIAS_DA_LEI} dias, contados do dia em que você pediu.`,
-  orientacao: `${COMO_VEIO}. Não diga se ele tem cadastro nem o que a loja tem dele. Se ele estiver esperando há mais tempo que isso, ou chateado, chame a equipe.`,
+  orientacao: `${COMO_VEIO}. Não diga se ele tem cadastro nem o que a loja tem dele. Se ele estiver esperando há mais tempo que isso, ou chateado, chame a equipe.${quer === 'copia' ? VAI_RECEBER : ''}`,
 });
 
 /** Não quer mais receber: é o SAIR, que vale na hora e quem manda é a pessoa. Nunca vira pedido (V79). */

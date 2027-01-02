@@ -33,6 +33,8 @@
   também passa a recomeçar às 6h. Também só da nuvem: o pedido da 99 com adicional pago entra com o preço certo no item (ERR-2207).
   **Depois de atualizar a loja:** conferir em Configurações › Impressoras e cupons a linha nova "Cancelamento do delivery"; ela nasce em "Nas mesmas da via do
   delivery". A linha "Caixa do delivery" segue com o fechamento, o acerto e a lista. Nuvem nova com loja antiga funciona: a rota antiga da busca continua.
+- **O atendente confirma que a cópia dos dados é entregue (ERR-2200; 02/01/2027; sem migration) — só da nuvem, vale no merge.** Antes, dizia ao
+  cliente que não conseguia confirmar.
 
 - **A pausa deixa terminar quem já montava o pedido, e o aviso do bairro atendido só em parte (02/01/2027; sem migration) — só da nuvem, vale no
   merge.** Quem pôs item na sacola antes de a loja pausar termina em até 10 minutos, no cardápio online e no WhatsApp. O bairro com "parcial" ou
