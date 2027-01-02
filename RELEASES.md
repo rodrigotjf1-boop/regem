@@ -24,7 +24,8 @@
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
 - **O atendente confirma que a cópia dos dados é entregue (ERR-2200; 02/01/2027; sem migration) — só da nuvem, vale no merge.** Antes, dizia ao
-  cliente que não conseguia confirmar.
+  cliente que não conseguia confirmar. Também diz como a loja confere a pessoa e por onde a cópia chega, não promete mais guardar o item de quem deixa
+  para depois (ERR-2209) e não diz que o app do iFood mostra se a cozinha atendeu o recado (ERR-2210).
 
 - **A pausa deixa terminar quem já montava o pedido, e o aviso do bairro atendido só em parte (02/01/2027; sem migration) — só da nuvem, vale no
   merge.** Quem pôs item na sacola antes de a loja pausar termina em até 10 minutos, no cardápio online e no WhatsApp. O bairro com "parcial" ou

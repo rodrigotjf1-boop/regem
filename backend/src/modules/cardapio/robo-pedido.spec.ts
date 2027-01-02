@@ -659,6 +659,10 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
     const soEntrega = conducaoDoPedido({ ...base, tiposAbertos: ['entrega'], subtotal: 15, completaOMinimo: 'Batata P — R$ 9,00 (o pedido fica R$ 24,00)' })[0].pergunta;
     expect(soEntrega).toContain('não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça deixar para depois.');
     expect(soEntrega).not.toContain('retirada');
+    // B10 das rodadas de 02/01/2027 (ERR-2209): "a Coca fica guardada aqui na conversa" e, no toque em "Deixar para depois", "cancelei o pedido".
+    const minimo = conducaoDoPedido({ ...base, subtotal: 15 })[0].comoResponder;
+    expect(minimo).toContain('"Deixar para depois" encerra este pedido (cancelar_pedido)');
+    expect(minimo).toContain('não diga que o item fica guardado');
   });
   it('B10 da 14ª rodada (.f70): o item que completa o mínimo — porção ou sobremesa primeiro, o mais barato que cobre, sem o esgotado', () => {
     const p = (nome: string, preco: number, papel: 'bebida' | 'sobremesa' | 'porcao' | null, extra: object = {}) => ({ nome, precoVenda: preco, papel, ...extra });

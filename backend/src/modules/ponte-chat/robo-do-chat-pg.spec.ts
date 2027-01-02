@@ -14,7 +14,7 @@ import { sql } from 'drizzle-orm';
 import { chaveDoChat } from '../../common/conversa-do-robo';
 import { NIL_UUID } from '../../auth/unidade-atual.decorator';
 import { doisPedidosSql, recadoDaEntregaNoChat } from './recado-da-entrega';
-import { type CorpoDoRecadoACozinha, recadoDaCozinhaNoChat } from './recado-da-cozinha';
+import { type CorpoDoRecadoACozinha, SEM_RETORNO, recadoDaCozinhaNoChat } from './recado-da-cozinha';
 import { mudancasPedidasNoApp, textoDoCaso } from './mudanca-pelo-app';
 import { TRIAGEM_PADRAO, casoDaLinha, nivelAgora } from '../../common/triagem';
 import { FiscalService } from '../fiscal/fiscal.service';
@@ -770,7 +770,7 @@ descrever('o robô no chat do iFood e da 99 (Postgres)', () => {
         foiPara: 'cozinha',
         jaEstava: false,
         numero: '4821',
-        mensagem: 'Recado gravado no cartão da cozinha, no pedido #4821. Diga ao cliente que você avisou a cozinha — não prometa que ainda dá tempo.',
+        mensagem: 'Recado gravado no cartão da cozinha, no pedido #4821. Diga ao cliente que você avisou a cozinha — não prometa que ainda dá tempo.' + SEM_RETORNO,
       });
       // o item dito, depois do que já estava escrito; o outro item, como estava
       let n = await notas(p.comandaId);
@@ -853,7 +853,7 @@ descrever('o robô no chat do iFood e da 99 (Postgres)', () => {
           foiPara: 'loja',
           jaEstava: false,
           numero: '4821',
-          mensagem: 'O recado foi para a tela da loja, no pedido #4821. Diga ao cliente que você avisou a loja — não diga que a cozinha já viu nem prometa que ainda dá tempo.',
+          mensagem: 'O recado foi para a tela da loja, no pedido #4821. Diga ao cliente que você avisou a loja — não diga que a cozinha já viu nem prometa que ainda dá tempo.' + SEM_RETORNO,
         });
         expect(await naTela(p.id)).toEqual(['PARA A COZINHA: Sem cebola']);
       }
@@ -875,7 +875,7 @@ descrever('o robô no chat do iFood e da 99 (Postgres)', () => {
       expect(await recado(l, pronto.ext, { recado: 'Manda ketchup' })).toMatchObject({
         ok: true,
         foiPara: 'loja',
-        mensagem: 'O pedido #4821 já está pronto: o recado foi para a tela da loja. Diga ao cliente que o pedido já está pronto e que você pediu para a loja ver se ainda dá — não prometa.',
+        mensagem: 'O pedido #4821 já está pronto: o recado foi para a tela da loja. Diga ao cliente que o pedido já está pronto e que você pediu para a loja ver se ainda dá — não prometa.' + SEM_RETORNO,
       });
       await intacta(pronto);
       expect(await naTela(pronto.id)).toEqual(['PARA A COZINHA: Manda ketchup']);
