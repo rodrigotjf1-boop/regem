@@ -1907,8 +1907,8 @@ export interface Situacao {
 // O relatório do Mister que não saiu por FALHA (a IA, o envio, o convite, a vez interrompida, o erro) também é da
 // distribuição: o motivo ficava só na linha de `mister_relatorio`, que ninguém lia. É relato técnico — a loja não vê.
 
-// O teto contra enxurrada (mig 592): alguém de uma empresa passou de 12 avisos numa hora ou de 40 em 24 horas. É sinal de
-// defeito ou de ataque, e quem resolve é a DMS.
+// O teto contra enxurrada (mig 592): alguém de uma empresa passou de 12 avisos numa hora ou de 40 em 24 horas (de 9 e de 30, no
+// assunto que se repete). É sinal de defeito, de ataque ou de um aviso que devia juntar, e quem olha é a DMS.
 
 // O chat do iFood ou da 99 que parou de ENVIAR (ERR-1942): quando a plataforma muda a tela dela, quem conserta é a DMS, no
 // programa da ponte. Em 09/12/2026 o iFood trocou a tela do pedido e nada saiu por 15 noites sem ninguém saber. Este vai também
