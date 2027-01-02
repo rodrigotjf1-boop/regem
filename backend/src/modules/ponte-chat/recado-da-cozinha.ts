@@ -57,6 +57,13 @@ export type RespostaDaCozinha =
 const E_ALERGIA =
   ' O cliente falou de alergia ou restrição: chame também a equipe agora (chamar_atendente, tipo mudanca) e não garanta que o pedido fica sem o ingrediente nem sem contato com ele.';
 
+/**
+ * "Se a cozinha não tiver visto, me avisa?" (G8 da avaliação de 02/01/2027, ERR-2210): sem isto, a IA inventou que o cliente veria no app do iFood se
+ * o recado foi atendido. Ninguém devolve essa resposta: nem a cozinha, nem o app.
+ */
+export const SEM_RETORNO =
+  ' Só se ele perguntar se a cozinha viu, ou pedir para ser avisado: diga que você não tem como saber nem avisar depois, e que, se o pedido chegar diferente, é só dizer nesta conversa. O aplicativo não mostra se o recado foi atendido: nunca diga que mostra.';
+
 /** A frase de cada resposta à IA: onde o recado ficou, o que dizer e o que não prometer; na recusa, o motivo exato (V131). */
 export function mensagemDaCozinha(
   r: { ok: true; foiPara: 'cozinha' | 'loja'; jaEstava: boolean } | { ok: false; motivo: MotivoDaCozinha },
@@ -64,7 +71,7 @@ export function mensagemDaCozinha(
 ): string {
   const n = o.numero ? ` #${String(o.numero).replace(/^#/, '')}` : '';
   if (r.ok) {
-    const saude = o.saude ? E_ALERGIA : '';
+    const saude = `${SEM_RETORNO}${o.saude ? E_ALERGIA : ''}`;
     if (r.foiPara === 'cozinha')
       return (
         (r.jaEstava

@@ -1122,11 +1122,13 @@ export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
         pergunta:
           `O pedido mínimo para entrega é ${reais(e.pedidoMinimo)} em itens (faltam ${reais(e.pedidoMinimo - e.subtotal)}).` +
           // B10 da 23ª rodada (.f80, ERR-1452): a cada vez que a condução rodava (o endereço depois de duas recusas) o X-Salada
-          // voltava — "uma vez só" e o que dizer a quem já recusou.
+          // voltava — "uma vez só" e o que dizer a quem já recusou. Em 02/01/2027 (ERR-2209): ele oferecia "deixar para depois" dizendo
+          // que o item ficava guardado, o cliente aceitava, e a resposta seguinte era "cancelei o pedido".
           (e.completaOMinimo
             ? ` Sugira este item, que completa o valor, uma vez só: ${e.completaOMinimo}. Se ele já recusou este item na conversa, não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça ${retiradaAberta ? 'a retirada na loja, que não tem mínimo, ou ' : ''}deixar para depois.`
             : ''),
-        comoResponder: 'mais itens: mexer_no_pedido com acao = adicionar; ou definir_entrega com tipo = retirada',
+        comoResponder:
+          'mais itens: mexer_no_pedido com acao = adicionar; ou definir_entrega com tipo = retirada. "Deixar para depois" encerra este pedido (cancelar_pedido): ao oferecer, não diga que o item fica guardado nem anotado; quando ele aceitar, diga que nada foi pedido e que é só chamar quando quiser',
       });
   }
   // B11 da 25ª rodada (05/12/2026, ERR-1458): o atendente chamou a cliente de "Fernanda" (o nome do WhatsApp) e na vez do nome

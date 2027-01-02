@@ -90,9 +90,20 @@ describe('o que volta para a IA', () => {
     for (const r of [perguntarSePode('copia', 'cliente'), anotado('copia')]) expect(r.paraOCliente).toContain('entrega a cópia do que tiver no seu nome, ou diz que não tem nada');
     for (const r of [perguntarSePode('copia', 'cliente'), anotado('copia'), jaAnotado('copia')]) {
       expect(r.orientacao).toContain('responda que sim');
-      expect(r.orientacao).toContain('Nunca diga que não consegue confirmar a entrega');
+      expect(r.orientacao).toContain('impressa na loja ou por um link que abre com um código');
+      expect(r.orientacao).toContain('Nunca diga que não consegue confirmar');
     }
     for (const r of [perguntarSePode('apagar', 'cliente'), perguntarSePode('corrigir', 'cliente'), anotado('apagar'), jaAnotado('corrigir')]) expect(JSON.stringify(r)).not.toContain('cópia');
+  });
+
+  // A mesma E9, na rodada seguinte: "vocês vão conferir como que é eu?" ouviu "não tenho os detalhes", e a equipe foi chamada à toa.
+  it('como a loja confere quem é vai em todo pedido que ela anota (CD-4): o código no telefone do cadastro, ou o documento visto na loja', () => {
+    const comALoja = (['apagar', 'copia', 'corrigir'] as const).flatMap((q) => [perguntarSePode(q, 'cliente'), anotado(q), jaAnotado(q)]);
+    for (const r of comALoja) {
+      expect(r.orientacao).toContain('um código para o telefone do cadastro, ou pede para ver um documento com foto na loja, sem tirar foto dele');
+      expect(r.orientacao).toContain('Pela conversa ninguém pede documento, foto nem senha');
+    }
+    for (const r of [oferecerOCardapio(), sairDasOfertas(), foraDaqui(), semAnotar('falha')]) expect(r.orientacao).not.toContain('telefone do cadastro');
   });
 
   it('a oferta do cardápio leva o caminho inteiro, o que fica guardado e a escolha; o link vai no fim, sem opções', () => {

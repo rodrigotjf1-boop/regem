@@ -73,7 +73,7 @@ describe('a ferramenta do recado à cozinha: o corpo e as frases que voltam à I
 
   it('"avisei a cozinha" só quando o recado está no cartão; senão, a loja — e nunca a promessa de que dá tempo', () => {
     const cozinha = mensagemDaCozinha({ ok: true, foiPara: 'cozinha', jaEstava: false }, { numero: '1234', status: 'confirmado' });
-    expect(cozinha).toBe('Recado gravado no cartão da cozinha, no pedido #1234. Diga ao cliente que você avisou a cozinha — não prometa que ainda dá tempo.');
+    expect(cozinha).toMatch(/^Recado gravado no cartão da cozinha, no pedido #1234\. Diga ao cliente que você avisou a cozinha — não prometa que ainda dá tempo\./);
     expect(mensagemDaCozinha({ ok: true, foiPara: 'cozinha', jaEstava: true }, { numero: '#1234' })).toContain('A cozinha já tinha esse recado, no pedido #1234.');
     const pronto = mensagemDaCozinha({ ok: true, foiPara: 'loja', jaEstava: false }, { numero: '1234', status: 'pronto' });
     expect(pronto).toContain('O pedido #1234 já está pronto: o recado foi para a tela da loja.');
@@ -83,6 +83,9 @@ describe('a ferramenta do recado à cozinha: o corpo e as frases que voltam à I
     expect(semQuemVeja).toContain('você avisou a loja — não diga que a cozinha já viu');
     expect(semQuemVeja).not.toContain('já está pronto');
     for (const m of [cozinha, pronto, semQuemVeja]) expect(m).toMatch(/não prometa|nem prometa/);
+    // G8 de 02/01/2027 (ERR-2210): "você vai ver pela situação no app do iFood" se o tomate saiu. Não vê.
+    for (const m of [cozinha, pronto, semQuemVeja]) expect(m).toContain('O aplicativo não mostra se o recado foi atendido: nunca diga que mostra.');
+    expect(mensagemDaCozinha({ ok: false, motivo: 'ja_saiu' }, { numero: '1234' })).not.toContain('recado foi atendido');
   });
 
   it('cada recusa com o motivo exato e o que não acrescentar (V131)', () => {

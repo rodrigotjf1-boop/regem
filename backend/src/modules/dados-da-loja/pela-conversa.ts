@@ -63,9 +63,13 @@ export interface RespostaDoPedido {
 const CONFERE_E_RESPONDE = `confere que é você e responde por aqui em até ${DIAS_DA_LEI} dias.`;
 /** A cópia é entregue (CD-7: no papel, na loja, ou num link com código); nem aqui se diz se há algo guardado no nome de quem pede (ERR-2200). */
 const CONFERE_E_ENTREGA = `confere que é você e, em até ${DIAS_DA_LEI} dias, entrega a cópia do que tiver no seu nome, ou diz que não tem nada.`;
+/** Como a loja sabe que é a pessoa (CD-4). Sem isto, a IA dizia que não sabia, oferecia a equipe e voltava atrás no que já tinha dito (ERR-2200). */
+const COMO_CONFERE =
+  ' Só se ele perguntar como a loja confere quem é: ela manda um código para o telefone do cadastro, ou pede para ver um documento com foto na loja, sem tirar foto dele. '
+  + 'Pela conversa ninguém pede documento, foto nem senha. Responda isso você mesmo, sem oferecer a equipe e sem voltar atrás no que já disse.';
 const VAI_RECEBER =
-  ' Se ele perguntar se vai mesmo receber, responda que sim: a loja confere que é ele e entrega a cópia do que tiver no nome dele, no papel ou por um link com código, '
-  + 'ou diz que não tem nada. Nunca diga que não consegue confirmar a entrega, e não repita o prazo que já disse.';
+  ' Se ele perguntar se vai mesmo receber, ou por onde, responda que sim: conferido que é ele, a loja entrega a cópia do que tiver no nome dele, impressa na loja ou por um '
+  + 'link que abre com um código, e combina por aqui qual dos dois; ou diz que não tem nada. Nunca diga que não consegue confirmar, e não repita o prazo que já disse.';
 const A_NOTA_FICA = 'A nota fiscal fica guardada, porque a lei manda.';
 const COMO_VEIO = 'Mande o texto de paraOCliente como veio';
 const SO_COM_O_SIM = 'Nada foi anotado ainda.';
@@ -100,8 +104,8 @@ export const perguntarSePode = (quer: Exclude<QuerPelaConversa, 'ofertas'>, quem
   ok: true, anotado: false,
   paraOCliente: quem === 'cliente' || quer !== 'apagar' ? PERGUNTA[quer] : PERGUNTA_DE_QUEM_NAO_E_CLIENTE,
   orientacao: quer === 'corrigir'
-    ? `${COMO_VEIO}, sem OPCOES. ${SO_COM_O_SIM} Quando ele contar o que corrigir, ${DE_NOVO}.`
-    : `${COMO_VEIO} e termine com a linha OPCOES: Pode anotar | Agora não. ${SO_COM_O_SIM} Só com o sim dele, ${DE_NOVO}.${quer === 'copia' ? VAI_RECEBER : ''}`,
+    ? `${COMO_VEIO}, sem OPCOES. ${SO_COM_O_SIM} Quando ele contar o que corrigir, ${DE_NOVO}.${COMO_CONFERE}`
+    : `${COMO_VEIO} e termine com a linha OPCOES: Pode anotar | Agora não. ${SO_COM_O_SIM} Só com o sim dele, ${DE_NOVO}.${COMO_CONFERE}${quer === 'copia' ? VAI_RECEBER : ''}`,
 });
 
 export const anotado = (quer: QuerPelaConversa, o: { simulado?: true } = {}): RespostaDoPedido => ({
@@ -109,13 +113,13 @@ export const anotado = (quer: QuerPelaConversa, o: { simulado?: true } = {}): Re
   paraOCliente: `Combinado. Anotei o seu pedido. A loja ${quer === 'copia' ? `${CONFERE_E_ENTREGA} A resposta vem por aqui.` : CONFERE_E_RESPONDE}`,
   orientacao:
     `${COMO_VEIO} e siga ajudando no que ele precisar. Não diga se ele tem cadastro nem o que a loja tem dele, não peça documento, foto, CPF nem código, e não `
-    + `chame a equipe por isto.${quer === 'copia' ? VAI_RECEBER : ''}${o.simulado ? ' É uma conversa de teste: nada foi gravado.' : ''}`,
+    + `chame a equipe por isto.${COMO_CONFERE}${quer === 'copia' ? VAI_RECEBER : ''}${o.simulado ? ' É uma conversa de teste: nada foi gravado.' : ''}`,
 });
 
 export const jaAnotado = (quer: QuerPelaConversa): RespostaDoPedido => ({
   ok: true, anotado: true,
   paraOCliente: `O seu pedido já está anotado. A loja responde por aqui em até ${DIAS_DA_LEI} dias, contados do dia em que você pediu.`,
-  orientacao: `${COMO_VEIO}. Não diga se ele tem cadastro nem o que a loja tem dele. Se ele estiver esperando há mais tempo que isso, ou chateado, chame a equipe.${quer === 'copia' ? VAI_RECEBER : ''}`,
+  orientacao: `${COMO_VEIO}. Não diga se ele tem cadastro nem o que a loja tem dele. Se ele estiver esperando há mais tempo que isso, ou chateado, chame a equipe.${COMO_CONFERE}${quer === 'copia' ? VAI_RECEBER : ''}`,
 });
 
 /** Não quer mais receber: é o SAIR, que vale na hora e quem manda é a pessoa. Nunca vira pedido (V79). */
