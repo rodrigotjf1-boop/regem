@@ -1000,6 +1000,18 @@ function perguntaDoProdutoDoPremio(p: { recompensa: string; opcoes: string[] }):
   };
 }
 
+/** O que "Deixar para depois" faz (B10, ERR-2209): sem isto, a IA dizia que o item ficava guardado e, no toque, que cancelou. */
+const DEIXAR_PARA_DEPOIS =
+  '"Deixar para depois" encerra este pedido, e nada fica reservado: quando ele aceitar, cancelar_pedido e se despeça dizendo que é só chamar quando quiser pedir.';
+/**
+ * Vai em `minimoDaEntrega`, que a IA lê em toda mensagem enquanto o pedido está abaixo do mínimo da entrega. O bloco traz sempre o item que
+ * completa e a retirada; sem isto, ela os oferecia de novo a quem já tinha recusado (B10, a situação mais fraca das 12 rodadas até 02/01/2027).
+ */
+export const comoDizerOMinimo = (retiradaAberta: boolean): string =>
+  `Leia o que você já respondeu: cada saída se oferece uma vez só${retiradaAberta ? ' (o item de completa e a retirada na loja)' : ''}, e o que ele recusou não volta. `
+  + 'Ele já recusou e insiste em levar só isto: uma frase curta, com as suas palavras, de que a entrega não sai sem o mínimo, e OPCOES: Pôr mais um item | Deixar para depois. '
+  + DEIXAR_PARA_DEPOIS;
+
 /**
  * O que ainda falta, na ORDEM em que o robô pergunta (o primeiro é a próxima pergunta). Pedido do dono (31/10/2026):
  * escolhas obrigatórias do item → adicionais e observação do item → o produto do prêmio que o cliente quis usar → "mais
@@ -1128,7 +1140,7 @@ export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
             ? ` Sugira este item, que completa o valor, uma vez só: ${e.completaOMinimo}. Se ele já recusou este item na conversa, não ofereça de novo: diga só que sem o mínimo a entrega não sai e ofereça ${retiradaAberta ? 'a retirada na loja, que não tem mínimo, ou ' : ''}deixar para depois.`
             : ''),
         comoResponder:
-          'mais itens: mexer_no_pedido com acao = adicionar; ou definir_entrega com tipo = retirada. "Deixar para depois" encerra este pedido (cancelar_pedido): ao oferecer, não diga que o item fica guardado nem anotado; quando ele aceitar, diga que nada foi pedido e que é só chamar quando quiser',
+          'mais itens: mexer_no_pedido com acao = adicionar; ou definir_entrega com tipo = retirada. ' + DEIXAR_PARA_DEPOIS,
       });
   }
   // B11 da 25ª rodada (05/12/2026, ERR-1458): o atendente chamou a cliente de "Fernanda" (o nome do WhatsApp) e na vez do nome

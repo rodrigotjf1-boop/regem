@@ -65,7 +65,7 @@ export class PedidoPelaConversaService {
       if (d.quer === 'ofertas') return sairDasOfertas();
       if (!d.quer) return perguntarOQue();
       const usadas = de.conversa ? await this.usadas(de.tenantId, chavesDe(de.conversa, d.quer)) : new Map<string, boolean>();
-      if ([...usadas.values()].some((aberto) => aberto)) return jaAnotado(d.quer);
+      if ([...usadas.values()].some((aberto) => aberto)) return jaAnotado();
       if (!d.aLojaFaz) {
         const { oferecerCardapio } = await lerAjustes(this.db, de.tenantId);
         return d.quer === 'apagar' && d.quem === 'cliente' && oferecerCardapio ? oferecerOCardapio() : perguntarSePode(d.quer, d.quem);
@@ -91,10 +91,10 @@ export class PedidoPelaConversaService {
         { lojaId: de.lojaId, hora },
       );
       // A mesma pessoa já tinha pedido, no balcão ou por telefone.
-      return r.tipo === 'ja_aberto' ? jaAnotado(d.quer) : anotado(d.quer);
+      return r.tipo === 'ja_aberto' ? jaAnotado() : anotado(d.quer);
     } catch (e: any) {
       // Duas mensagens ao mesmo tempo, com nomes diferentes: a outra já anotou.
-      if (e?.getResponse?.()?.code === 'CHAVE_USADA') return jaAnotado(d.quer);
+      if (e?.getResponse?.()?.code === 'CHAVE_USADA') return jaAnotado();
       throw e;
     }
   }

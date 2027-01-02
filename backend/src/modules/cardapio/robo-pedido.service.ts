@@ -90,6 +90,7 @@ import {
   beneficiosDe,
   carimbarLinhas,
   comBeneficios,
+  comoDizerOMinimo,
   conducaoDoPedido,
   itemQueCompletaOMinimo,
   escolhasQueFaltam,
@@ -5587,6 +5588,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
               faltam: reais(paraReais(faltaMinimoCent)),
               ...(completaOMinimo ? { completa: completaOMinimo } : {}),
               ...(abertosDoPedido.includes('retirada') ? { retiradaSemMinimo: true } : {}),
+              comoDizer: comoDizerOMinimo(abertosDoPedido.includes('retirada')),
             },
           }
         : {}),

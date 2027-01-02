@@ -76,6 +76,17 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f110 (02/01/2027) — as rodadas da .f109: a resposta da ferramenta não chega à mensagem seguinte, e é nela que o cliente pergunta.
+  it('.f110: como a loja confere quem pede os dados, por onde a cópia chega e o código já dito ficam na instrução (E9 e C1)', () => {
+    expect(VERSAO_INSTRUCOES >= '2027-01-02.f110').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).toContain('um código que ela manda para o telefone do cadastro, ou um documento com foto mostrado na loja, que ninguém fotografa');
+      expect(t).toContain('impressa na loja ou por um link que abre com um código, e a loja combina por aqui qual dos dois');
+      expect(t).toContain('se o número já foi dito nesta conversa, é esse mesmo: confirme');
+    }
+  });
+
   // .f109 (02/01/2027) — a rodada da .f108 (B9): o bairro estava na 1ª mensagem, e a recusa só veio com o trio montado.
   it('.f109: o bairro dito com o pedido se confere antes de trio, adicional e bebida', () => {
     expect(VERSAO_INSTRUCOES >= '2027-01-02.f109').toBe(true);
