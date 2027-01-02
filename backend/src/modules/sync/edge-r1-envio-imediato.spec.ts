@@ -245,7 +245,7 @@ descrever('EDGE-R1-93 e EDGE-R1-94: o envio imediato em partes, com a resposta d
   afterAll(async () => {
     if (srv?.listening) await new Promise((ok) => srv.close(ok));
     try {
-      for (const t of ['produto_pausa_estoque', 'orzuni_envio', 'food99_envio', 'integracao_mudanca', 'sync_marcador', 'sync_exclusao'])
+      for (const t of ['pausa_canal', 'produto_pausa_estoque', 'orzuni_envio', 'food99_envio', 'integracao_mudanca', 'sync_marcador', 'sync_exclusao'])
         await qn(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
       await qn(`delete from produto where tenant_id = $1`, [T]);
       await qn(`delete from unidade where tenant_id = $1`, [T]);
@@ -335,6 +335,22 @@ descrever('EDGE-R1-93 e EDGE-R1-94: o envio imediato em partes, com a resposta d
     expect(d.codigo).toBe(0);
     expect(await qn(`select pausado, produto_id from produto_pausa_estoque where id = $1`, [PAUSA])).toEqual([{ pausado: true, produto_id: P }]);
     expect(await filaDeReenvio('produto_pausa_estoque')).toEqual([]); // confirmada pela nuvem: saiu da fila
+  });
+
+  it('ERR-2197: a pausa do cardápio feita na loja chega à nuvem na hora, como envio rápido; a reabertura também', async () => {
+    const PAUSA = randomUUID();
+    await ql(
+      `insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, pausado_em) values ($1, $2, null, 'cardapio', now() + interval '30 minutes', 'pedidos', now())`,
+      [PAUSA, T],
+    );
+    expect(await enviarAgora('pausa_canal', [PAUSA], 'pausa(s) de canal → nuvem')).toBe('enviado');
+    expect(envios.map((e) => ({ status: e.status, tabela: e.tabela, rapido: e.rapido }))).toEqual([{ status: 201, tabela: 'pausa_canal', rapido: true }]);
+    expect(await qn(`select canal, ate > now() as pausado from pausa_canal where id = $1`, [PAUSA])).toEqual([{ canal: 'cardapio', pausado: true }]);
+
+    await ql(`update pausa_canal set ate = null where id = $1`, [PAUSA]);
+    expect(await enviarAgora('pausa_canal', [PAUSA], 'pausa(s) de canal → nuvem')).toBe('enviado');
+    expect(await qn(`select ate from pausa_canal where id = $1`, [PAUSA])).toEqual([{ ate: null }]);
+    expect(errosDaNuvem).toEqual([]);
   });
 
   it('F-L1: o produto editado aqui às .123900 e na nuvem às .123100 (o mesmo milissegundo) — a versão sobe com o microssegundo e a edição da loja vale', async () => {

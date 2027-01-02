@@ -1017,7 +1017,7 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     return { id: ped.id as string, comandaId: r.comandaId as string };
   }
   const daPorta = async (pedidoId: string) =>
-    (await q(`select total::float8 as total, troco_para as "trocoPara", pagamentos, pago, forma_pagamento from pedido_externo where id = $1`, [pedidoId]))[0];
+    (await q(`select total::float8 as total, troco_para as "trocoPara", pagamentos, pago, pago_online, status_pagamento, forma_pagamento from pedido_externo where id = $1`, [pedidoId]))[0];
 
   it('C14 P1b: tudo no Pix agora — "Mandar o Pix", o código e, pago, o pedido fica "nada a cobrar" (a via diz NAO COBRAR)', async () => {
     const l = await loja();
@@ -1057,7 +1057,13 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     expect(await adicional.confirmarPeloAviso(pix.gateway_payment_id)).toMatchObject({ ok: true, adicional: true });
     expect(await pixDe(pix.id)).toMatchObject({ situacao: 'aplicado' });
     const porta = await daPorta(p.id);
-    expect(porta).toMatchObject({ total: 45, trocoPara: null, forma_pagamento: 'pix' });
+    // ERR-2191: quitado na mesma gravação — Balcão › Retirada, o Painel e a venda deixam de cobrar o que o cliente já pagou.
+    expect(porta).toMatchObject({ total: 45, trocoPara: null, forma_pagamento: 'pix', pago: true, pago_online: true, status_pagamento: 'aprovado' });
+    const { nadaAReceberNaPorta } = await import('../delivery/valor-na-porta');
+    expect(nadaAReceberNaPorta(porta)).toBe(true);
+    expect(await q(`select forma, sessao_id, valor::float8 as valor from lancamento_caixa where comanda_id = $1 and tipo = 'entrada' and categoria = 'venda'`, [p.comandaId])).toEqual([
+      { forma: 'online', sessao_id: null, valor: 39 }, // a venda guarda os itens; os R$ 6,00 de entrega são do pedido
+    ]);
     expect(porta.pagamentos).toEqual([{ rotulo: 'Pix', forma: 'pix', meio: null, valor: 45, prepago: true, troco: null, adicional: true }]);
     const { calcularCobranca } = await import('../entregador/cobranca');
     expect(calcularCobranca({ ...porta, valorPagoCliente: 45 })).toMatchObject({ aReceber: 0, troco: null });
@@ -1097,6 +1103,7 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     ]);
     const { calcularCobranca } = await import('../entregador/cobranca');
     expect(calcularCobranca({ ...porta, valorPagoCliente: 45 })).toMatchObject({ aReceber: 25, troco: 25 });
+    expect(porta).toMatchObject({ pago: false, pago_online: false }); // ERR-2191: com o resto a receber, segue aberto
     expect(l.doCliente()).toEqual(['✅ Pix recebido! O pagamento do pedido nº 57 agora é Pix R$ 20,00 + Dinheiro R$ 25,00 (troco para R$ 50,00).']);
   });
 

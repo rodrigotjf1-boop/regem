@@ -5031,6 +5031,10 @@ export class DeliveryService {
         v.valores.pagamentos = formaNova.pagamentos;
         v.valores.trocoPara = formaNova.trocoPara;
       }
+      // PAGOU TUDO NO PIX AGORA (ERR-2191): o pedido fica quitado na mesma gravação, como o do cardápio pago no Pix. Só as parcelas
+      // mudavam: o entregador lia "nada a cobrar", mas Balcão › Retirada e a venda seguiam como "a receber", e a loja cobrava de novo.
+      const prePagoCent = centavosPrePagos(formaNova?.pagamentos);
+      const quitouNoPix = pixDaForma != null && !!formaNova && prePagoCent > 0 && centavosDevidosNaPorta(v.valores.total, formaNova.pagamentos) === 0;
       // Nota fiscal emitida (ou enviada, ou em contingência): nada que mude o valor — a nota é daquele valor (decisão 7).
       if (Number(v.valores.total) !== Number(atual.total) && (await this.temNotaFiscal(tx, tenantId, atual.comandaId as string))) {
         throw new ConflictException({
@@ -5072,6 +5076,7 @@ export class DeliveryService {
           pagamentos: v.valores.pagamentos,
           trocoPara: v.valores.trocoPara,
           ...(formaNova ? { formaPagamento: formaNova.formaPagamento } : {}),
+          ...(quitouNoPix ? { pago: true, pagoOnline: true, statusPagamento: 'aprovado' } : {}),
           taxaEntrega: v.valores.taxaEntrega,
           alterado: true,
           alteradoEm: agora,
@@ -5080,6 +5085,8 @@ export class DeliveryService {
         })
         .where(eq(pedidoExterno.id, id))
         .returning();
+      // A venda vira "online", fora da gaveta: ninguém vai receber este pedido na loja para acertar isso depois.
+      if (quitouNoPix && atual.comandaId) await this.lancarRecebimentoNoCaixa(tx, tenantId, atual.comandaId, null, '', 0, [], prePagoCent);
 
       const cozinha = mexeItens
         ? await this.producao.aplicarAlteracaoNaCozinha(tx, {

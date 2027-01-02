@@ -255,9 +255,17 @@ export function textoDoCancelado(p: PedidoDoComprovante, c: EquipeChamada): stri
  * resposta cai direto com a equipe, que já foi chamada). Nunca diz nada do pedido de outro número.
  */
 export function textoDoSemPedido(c: EquipeChamada): string {
+  return `${textoDoSemPedidoPergunta()} ${fraseDaEquipe(c)}`;
+}
+
+/**
+ * A mesma pergunta, sem chamar a equipe (ERR-2194): na primeira vez ela basta — a resposta do cliente volta ao atendente, que acha o
+ * pedido pelo telefone ou pelo número. Com o caso aberto já na pergunta, o atendente se calava e a resposta ficava esperando alguém.
+ */
+export function textoDoSemPedidoPergunta(): string {
   return [
     'Recebi seu comprovante 🙌',
     'Só que não achei pedido feito com este número de WhatsApp. O pedido fica ligado ao telefone informado na hora de pedir — pode ter sido outro número?',
-    `Me diz por aqui o telefone (com DDD) que você colocou no pedido, ou o número do pedido. ${fraseDaEquipe(c)}`,
+    'Me diz por aqui o telefone (com DDD) que você colocou no pedido, ou o número do pedido.',
   ].join('\n');
 }

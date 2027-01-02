@@ -407,8 +407,19 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
           await page.locator('[data-campo="forma"]').first().waitFor({ timeout: 15000 });
           const formas = page.locator('[data-campo="forma"]').first();
           await formas.getByRole('button', { name: /Pagar na retirada/ }).click();
+          // Em dinheiro, sem o troco o pedido não segue (ERR-2187): a tela para no campo, e "Não preciso de troco" libera.
+          const troco = page.locator('[data-campo="troco"]');
+          await troco.waitFor({ timeout: 15000 });
+          await page.locator('button.p-btn').last().click();
+          await page.waitForTimeout(300);
+          ok(pedidos.length === 0 && (await troco.count()) === 1, `${w}px · cardápio: sem o troco respondido, o pedido não sai`);
+          await semSobra(page, `${w}px · cardápio, o troco (${code})`, '.nunca');
+          if (w === 375) await page.screenshot({ path: foto(`retirada-sem-buscar-cardapio-troco-${w}.png`) });
+          await troco.getByRole('button', { name: 'Não preciso de troco' }).click();
+          ok((await troco.getByRole('button', { name: 'Não preciso de troco' }).getAttribute('aria-pressed')) === 'true', `${w}px · cardápio: "Não preciso de troco" fica marcado`);
           await page.locator('button.p-btn').last().click();
           await page.locator('[data-retirada-recusada]').waitFor({ timeout: 15000 });
+          ok(pedidos[0]?.trocoPara === undefined, `${w}px · cardápio: o pedido vai sem troco (${pedidos[0]?.trocoPara})`);
           const aviso = limpo(await page.locator('[data-retirada-recusada]').innerText());
           ok(pedidos[0]?.tipo === 'retirada', `${w}px · cardápio: o pedido foi como retirada (${pedidos[0]?.tipo})`);
           ok(!/busc|bloque|deixou/i.test(aviso) && aviso.includes('Falar com a loja'), `${w}px · cardápio (${code}): o aviso não conta o motivo (${umaLinha(aviso)})`);

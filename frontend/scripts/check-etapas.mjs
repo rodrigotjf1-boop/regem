@@ -18,6 +18,11 @@ const arquivos = [
   // A mesma regra no servidor: as duas têm de responder igual (ERR-2008).
   ['endereco-do-servidor', join(raiz, '..', '..', '..', '..', '..', 'backend', 'src', 'modules', 'cardapio', 'endereco-da-entrega.ts')],
   ['bebida-so-retirada', join(raiz, 'bebida-so-retirada.ts')],
+  ['valor-digitado', join(raiz, '..', '..', '..', 'lib', 'valor-digitado.ts')],
+  ['troco-do-pedido', join(raiz, 'troco-do-pedido.ts')],
+  // A conferência do servidor: o que a tela manda nunca pode ser recusado lá (ERR-2187).
+  ['dinheiro-do-servidor', join(raiz, '..', '..', '..', '..', '..', 'backend', 'src', 'util', 'dinheiro.ts')],
+  ['troco-do-servidor', join(raiz, '..', '..', '..', '..', '..', 'backend', 'src', 'modules', 'cardapio', 'troco-do-checkout.ts')],
   ['etapas', join(raiz, 'etapas.ts')],
 ];
 for (const [nome, caminho] of arquivos) {
@@ -27,6 +32,9 @@ for (const [nome, caminho] of arquivos) {
     .outputText.replace("'./tipos-template'", "'./tipos-template.mjs'")
     .replace("'./endereco-da-entrega'", "'./endereco-da-entrega.mjs'")
     .replace("'./bebida-so-retirada'", "'./bebida-so-retirada.mjs'")
+    .replace("'./troco-do-pedido'", "'./troco-do-pedido.mjs'")
+    .replace("'@/lib/valor-digitado'", "'./valor-digitado.mjs'")
+    .replace("'../../util/dinheiro'", "'./dinheiro-do-servidor.mjs'")
     .replace("'@/lib/br'", "'./br.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }
@@ -35,6 +43,8 @@ const { templateDe, ehTemplate, dadosNaEntrega } = await import(pathToFileURL(jo
 const daTela = await import(pathToFileURL(join(tmp, 'endereco-da-entrega.mjs')).href);
 const doServidor = await import(pathToFileURL(join(tmp, 'endereco-do-servidor.mjs')).href);
 const bebida = await import(pathToFileURL(join(tmp, 'bebida-so-retirada.mjs')).href);
+const troco = await import(pathToFileURL(join(tmp, 'troco-do-pedido.mjs')).href);
+const trocoServidor = await import(pathToFileURL(join(tmp, 'troco-do-servidor.mjs')).href);
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -285,6 +295,41 @@ try {
     assert.equal(falta('sacola', est({ soParaRetirar: 2 })), null);
     // O pedido expresso não passa por cima.
     assert.equal(falta('revisar', est({ soParaRetirar: 1 })).mensagem, bebida.FALTA_SO_PARA_RETIRAR);
+  });
+
+  caso('ERR-2187: em dinheiro, a nota do troco ou "Não preciso de troco"; nas outras formas, nada muda', () => {
+    const pedir = { campo: 'troco', mensagem: 'Informe o troco ou toque em "Não preciso de troco"' };
+    for (const forma of ['Dinheiro', 'dinheiro', 'DINHEIRO (na entrega)', 'entrega']) {
+      assert.deepEqual(falta('pagamento', est({ aPagarNaPorta: 48 }, { forma })), pedir, forma);
+      assert.deepEqual(falta('pagamento', est({ aPagarNaPorta: 48 }, { forma, troco: '   ' })), pedir, forma);
+      assert.equal(falta('pagamento', est({ aPagarNaPorta: 48 }, { forma, semTroco: true })), null, forma);
+      assert.equal(falta('pagamento', est({ aPagarNaPorta: 48 }, { forma, troco: '100' })), null, forma);
+      assert.match(falta('pagamento', est({ aPagarNaPorta: 48 }, { forma, troco: '20' })).mensagem, /O pedido deu R\$\s48,00: informe uma nota maior ou igual/, forma);
+      assert.equal(falta('pagamento', est({ aPagarNaPorta: 48 }, { forma, troco: 'cem' })).mensagem, 'Informe o troco em reais, por exemplo 100', forma);
+    }
+    for (const forma of ['pix', 'cartao', 'Crédito', 'Débito', 'Vale refeição']) assert.equal(falta('pagamento', est({ aPagarNaPorta: 48 }, { forma, bandeira: 'Credito' })), null, forma);
+    // O pedido sem custo e o orçamento da indústria não perguntam; sem o total ainda, só a nota menor deixa de ser conferida.
+    assert.equal(falta('pagamento', est({ nadaAPagar: true }, { forma: 'Dinheiro' })), null);
+    assert.equal(falta('pagamento', est({ isIndustria: true }, { forma: 'Dinheiro' })), null);
+    assert.equal(falta('pagamento', est({ aPagarNaPorta: null }, { forma: 'Dinheiro', troco: '20' })), null);
+    // O pedido expresso não passa por cima.
+    assert.deepEqual(falta('revisar', est({ aPagarNaPorta: 48 }, { forma: 'Dinheiro' })), pedir);
+  });
+
+  caso('ERR-2187: o troco que a tela manda passa pelo servidor, e o que a tela recusa o servidor também recusa', () => {
+    for (const aPagar of [0.01, 48, 48.5, 99.99, 100, 187.3])
+      for (const nota of ['20', '48,5', '50', '100', '1.000', '99,99', 'R$ 200']) {
+        const p = { forma: 'Dinheiro', troco: nota, semTroco: false, aPagar };
+        const vai = troco.trocoParaEnviar(p);
+        const la = trocoServidor.trocoDoCheckout(vai, aPagar);
+        assert.deepEqual(la, { ok: true, troco: vai }, `${nota} em ${aPagar}`);
+        if (troco.faltaNoTroco(p)) assert.equal(vai, undefined, `${nota} em ${aPagar}`);
+      }
+    assert.equal(troco.trocoParaEnviar({ forma: 'Dinheiro', troco: '48', semTroco: false, aPagar: 48 }), undefined);
+    assert.equal(troco.trocoParaEnviar({ forma: 'Dinheiro', troco: '100', semTroco: true, aPagar: 48 }), undefined);
+    assert.equal(troco.trocoParaEnviar({ forma: 'pix', troco: '100', semTroco: false, aPagar: 48 }), undefined);
+    for (const ruim of [20, -5, 'cem', 999999, NaN, {}]) assert.equal(trocoServidor.trocoDoCheckout(ruim, 48).ok, false, String(ruim));
+    for (const nada of [undefined, null, '', 0]) assert.deepEqual(trocoServidor.trocoDoCheckout(nada, 48), { ok: true, troco: undefined });
   });
 
   console.log(`\n${n} grupos de casos: tudo certo.`);

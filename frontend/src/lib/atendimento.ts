@@ -185,6 +185,11 @@ export function useFilaDeAtendimento(): EstadoDaFila {
   );
 }
 
+/** O caso já está na fila desta tela? O que nasceu na nuvem só chega ao servidor da loja na volta seguinte do sincronismo (ERR-2196). */
+export const casoJaNaFila = (f: EstadoDaFila, id: string) => [...f.casos, ...f.recados, ...f.paraOResponsavel].some((c) => c.id === id);
+/** A mesma pergunta fora do render, logo depois de `relerFila()`. */
+export const casoChegou = (id: string) => casoJaNaFila(estado, id);
+
 let lendo: Promise<void> | null = null;
 /** Relê a fila (uma leitura por vez: quem chama durante uma leitura espera a mesma). */
 export function relerFila(): Promise<void> {

@@ -146,6 +146,31 @@ descrever('pausa por canal (Postgres)', () => {
     expect(eventos).toHaveLength(2);
   });
 
+  // 02/01/2027: a pausa feita no PC da loja levava até 1 minuto para valer no cardápio online e no iFood, pelo ciclo do sincronismo.
+  it('no servidor da loja, pausar, estender e reabrir sobem à nuvem na hora; na nuvem, não há para onde subir (ERR-2197)', async () => {
+    const { t, gestor } = await loja();
+    const subiram: string[][] = [];
+    const comEnvio = new PausaDoCanalService(db, auditoria, undefined, undefined, { flashPausasDeCanal: async (ids: string[]) => void subiram.push(ids) } as any);
+    const id = idPausaDoCanal(t, null, 'cardapio');
+    const antes = process.env.EDGE_MODE;
+    try {
+      process.env.EDGE_MODE = 'true';
+      await comEnvio.pausar(gestor, null, { canais: ['cardapio'], motivo: 'pedidos', tempo: { minutos: 30 } });
+      expect(subiram).toEqual([[id]]);
+      await comEnvio.estender(gestor, null, 'cardapio', 10);
+      await comEnvio.reabrir(gestor, null, 'cardapio');
+      expect(subiram).toEqual([[id], [id], [id]]);
+      await comEnvio.reabrir(gestor, null, 'cardapio'); // já aberto: nada mudou, nada sobe
+      expect(subiram).toHaveLength(3);
+      delete process.env.EDGE_MODE;
+      await comEnvio.pausar(gestor, null, { canais: ['cardapio'], motivo: 'pedidos', tempo: { minutos: 30 } });
+      expect(subiram).toHaveLength(3);
+    } finally {
+      if (antes === undefined) delete process.env.EDGE_MODE;
+      else process.env.EDGE_MODE = antes;
+    }
+  });
+
   it('a faixa do KDS tira o canal que reabriu no aplicativo antes do fim (os pedidos de lá já entram); o que não pegou lá e o que já estava fechado continuam (ERR-1939)', async () => {
     const { t } = await loja();
     const naFaixa = async (canal: 'ifood' | 'food99', situacao: string | null, erro: string | null) => {

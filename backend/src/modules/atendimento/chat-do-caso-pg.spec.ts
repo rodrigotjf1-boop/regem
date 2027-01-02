@@ -555,7 +555,13 @@ descrever('o chat do iFood e da 99 na fila do Atendimento (Postgres)', () => {
         )[0].id as string;
       const doChat = await abrir('chat', { chat: { chave: 'ext:ifood-cp2' } }, 30);
       const outro = await abrir('reclamacao', {}, 1);
-      expect(await doPedido(p)).toMatchObject({ disponivel: true, casoId: doChat, aberta: true, conversa: null });
+      expect(await doPedido(p)).toMatchObject({
+        disponivel: true,
+        casoId: doChat,
+        aberta: true,
+        // de quem é a conversa, para a gaveta escrever antes de o caso chegar à fila da loja (ERR-2196); as mensagens, o chat do caso lê
+        conversa: { canal: 'ifood', chave: 'ext:ifood-cp2', pedidoId: p, mensagens: [], comRobo: false },
+      });
       await q(`update atendimento_chamado set status = 'resolvido' where id = $1`, [doChat]);
       expect(await doPedido(p)).toMatchObject({ casoId: outro });
       await q(`update atendimento_chamado set status = 'resolvido' where id = $1`, [outro]);

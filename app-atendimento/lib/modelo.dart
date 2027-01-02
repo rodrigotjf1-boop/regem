@@ -520,6 +520,14 @@ const motivoIfood = <String, String>{
   'PRODUCT_QUALITY': 'Qualidade do produto',
   'LATE_DELIVERY': 'Entrega atrasada',
   'CUSTOMER_REQUEST': 'Solicitação do cliente',
+  // Os de propor mais tempo e de aceitar (ERR-2190).
+  'LACK_OF_DRIVERS': 'Falta de entregadores',
+  'DRIVER_IS_ALREADY_AT_THE_ADDRESS': 'O entregador já está no endereço',
+  'ORDER_OUT_FOR_DELIVERY': 'O pedido já saiu para entrega',
+  'OPERATIONAL_ISSUES': 'Problemas na operação da loja',
+  'STORE_SYSTEM_ISSUES': 'Problema no sistema da loja',
+  'STORE_INTERNAL_DIFFICULTIES': 'Dificuldades internas da loja',
+  'OTHER_REASONS': 'Outro motivo',
 };
 
 /// O que o iFood faz sozinho se ninguém responder (`timeoutAction`).

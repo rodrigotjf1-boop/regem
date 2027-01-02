@@ -94,9 +94,29 @@ describe('pedido agendado: as janelas do dia (G2, G3, G7, G9)', () => {
     expect(semLimite.find((x) => x.hora === '19:30')?.esgotada).toBe(false);
   });
 
-  it('G7: a pausa até 20:30 tira as janelas cujo preparo começaria antes dela', () => {
-    const j = janelasDoDia({ horarios: HORARIOS, dia: '2026-11-18', agora: sp('2026-11-18T16:10'), antecedenciaMin: 45, preparoMin: 40, limite: 4, pausaAte: sp('2026-11-18T20:30') });
+  it('G7: quem já tinha marcado muda o horário para depois da pausa (o preparo não começa antes do fim dela)', () => {
+    const j = janelasDoDia({ horarios: HORARIOS, dia: '2026-11-18', agora: sp('2026-11-18T16:10'), antecedenciaMin: 45, preparoMin: 40, limite: 4, pausaAte: sp('2026-11-18T20:30'), jaMarcado: true });
     expect(j[0].hora).toBe('21:15');
+  });
+
+  it('ERR-2192: com a loja pausada, o pedido novo não se agenda para o atendimento da pausa — só para o seguinte', () => {
+    const base = { horarios: HORARIOS, antecedenciaMin: 45, preparoMin: 40, limite: 4 };
+    // A noite de 01/01: aberta, pausada por 30 minutos. Nada mais para hoje; amanhã segue.
+    const naPausa = { ...base, agora: sp('2026-11-18T20:10'), pausaAte: sp('2026-11-18T20:40') };
+    expect(janelasDoDia({ ...naPausa, dia: '2026-11-18' })).toEqual([]);
+    expect(janelasDoDia({ ...base, agora: sp('2026-11-18T20:10'), dia: '2026-11-18' }).length).toBeGreaterThan(0);
+    expect(janelasDoDia({ ...naPausa, dia: '2026-11-19' })).toEqual(janelasDoDia({ ...base, agora: sp('2026-11-18T20:10'), dia: '2026-11-19' }));
+    // A pausa que entra pelo começo do atendimento também vale; a que termina antes dele não tira nada.
+    expect(janelasDoDia({ ...base, agora: sp('2026-11-18T16:10'), dia: '2026-11-18', pausaAte: sp('2026-11-18T20:30') })).toEqual([]);
+    expect(janelasDoDia({ ...base, agora: sp('2026-11-18T09:00'), dia: '2026-11-18', pausaAte: sp('2026-11-18T09:30') })).toEqual(janelasDoDia({ ...base, agora: sp('2026-11-18T09:00'), dia: '2026-11-18' }));
+    // A loja que não fecha (sem horário cadastrado): hoje não, amanhã a partir de 12 h depois da volta.
+    const semHorario = { ...base, horarios: [], agora: sp('2026-11-18T20:10'), pausaAte: sp('2026-11-18T20:40') };
+    expect(janelasDoDia({ ...semHorario, dia: '2026-11-18' })).toEqual([]);
+    expect(janelasDoDia({ ...semHorario, dia: '2026-11-19' })[0].hora).toBe('09:30');
+    // No servidor: a recusa diz o porquê, e o que já estava marcado muda.
+    const conf = { ajustes: LIGADO, horarios: HORARIOS, agora: naPausa.agora, preparoMin: 40, pausaAte: naPausa.pausaAte };
+    expect(conferirHorario({ ...conf, valor: '2026-11-18T21:30' })).toMatchObject({ ok: false, motivo: 'fora', mensagem: expect.stringContaining('Os pedidos estão pausados agora') });
+    expect(conferirHorario({ ...conf, valor: '2026-11-18T21:30', jaMarcado: true })).toMatchObject({ ok: true });
   });
 
   it('dia sem horário de funcionamento não tem janela', () => {

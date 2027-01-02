@@ -76,6 +76,9 @@ export function soLinksDaLoja(
   return { texto: saida, trocados };
 }
 
+/** A página de vagas da loja (`/v/…`): é do mesmo site do cardápio, e é outra coisa. */
+export const PAGINA_DE_VAGAS = /^https?:\/\/[^/\s]+\/v\/[^/?#\s]+/i;
+
 // O LINK VIRA BOTÃO, E A FRASE PASSA A DIZER O BOTÃO (26/12/2026, ERR-2041). O que apresentava o link ("pelo link", "aqui",
 // "acesse") era APAGADO, e a frase ficava pela metade: "Quer pedir pelo cardápio online? É só" (era "É só pelo link: …"), "Quando
 // quiser pedir, o cardápio está" (era "está no link: …"). Apagar só serve na frase que já terminava antes; trocar serve em todas.

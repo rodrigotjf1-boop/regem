@@ -255,6 +255,10 @@ describe('resposta do robô — como cada via mostra', () => {
       const acompanhar = montar({ ...LOJA_CLOUD, token: 'tok1' });
       await acompanhar.svc.responder(SENHA, { phoneNumberId: 'p', para: TEL, texto: 'Seu pedido saiu às 20h05 e deve chegar por volta de 20h35. Acompanhe aqui: https://app.dmsregem.com/r/abc123' });
       expect(acompanhar.chamadas[0]).toEqual(['cloud.link', TEL, 'Seu pedido saiu às 20h05 e deve chegar por volta de 20h35. Acompanhe pelo botão abaixo.', 'https://app.dmsregem.com/r/abc123', 'Acompanhar pedido']);
+      // A página de VAGAS (ERR-2189): o botão diz o que ela é.
+      const vagas = montar({ ...LOJA_CLOUD, token: 'tok1' });
+      await vagas.svc.responder(SENHA, { phoneNumberId: 'p', para: TEL, texto: 'Estamos com vagas abertas. Preencha a ficha aqui: https://app.dmsregem.com/v/loja-exemplo' });
+      expect(vagas.chamadas[0]).toEqual(['cloud.link', TEL, 'Estamos com vagas abertas. Preencha a ficha pelo botão abaixo.', 'https://app.dmsregem.com/v/loja-exemplo', 'Ver as vagas']);
       // Sem link: botões de resposta, como antes.
       const semLink = montar({ ...LOJA_CLOUD, token: 'tok1' });
       await semLink.svc.responder(SENHA, { phoneNumberId: 'p', para: TEL, texto: 'Posso ajudar?', opcoes: ops(2) });

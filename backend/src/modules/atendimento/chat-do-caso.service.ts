@@ -91,7 +91,7 @@ export type ConversaDoChat = {
 export type ConversaDoPedido = {
   /** `false` = o pedido não é do iFood nem da 99. */
   disponivel: boolean;
-  /** O caso aberto do pedido: a tela vai direto a ele (e `conversa` vem vazia). */
+  /** O caso aberto do pedido: a tela vai direto a ele. `conversa` diz de quem é, sem as mensagens (o chat do caso as lê). */
   casoId: string | null;
   ponte: { ligada: boolean; responde: boolean };
   /** Dá para começar a conversa agora: o pedido (ou a última mensagem dele) é das últimas 24 horas. */
@@ -228,7 +228,8 @@ export class ChatDoCasoService {
          order by ${estaComAConversaSql('c')} desc, c.criado_em desc, c.id limit 1`),
     );
     const ponte = await this.situacaoDaPonte(tenantId, p.unidadeId, canal);
-    if (caso) return { disponivel: true, casoId: caso.id, ponte, aberta: true, conversa: null };
+    const doPedido = { canal, chave, cliente: p.cliente, pedidoId: p.id, pedidoNumero: p.pedidoNumero, pedidoStatus: p.status };
+    if (caso) return { disponivel: true, casoId: caso.id, ponte, aberta: true, conversa: { ...doPedido, ultima: null, mensagens: [], comRobo: false } };
     const [mensagens, robo] = await Promise.all([
       this.mensagensDoPedido(tenantId, { canal, pedidoId: p.id, pedidoExterno: p.pedidoExterno, pedidoNumero: p.pedidoNumero }),
       this.db.execute(sql`select chat_robo_responde from robo_config where tenant_id = ${tenantId}::uuid`),
@@ -239,17 +240,7 @@ export class ChatDoCasoService {
       casoId: null,
       ponte,
       aberta: p.recente === true || (!!ultima && Date.now() - new Date(ultima).getTime() < UM_DIA_MS),
-      conversa: {
-        canal,
-        chave,
-        ultima,
-        cliente: p.cliente,
-        pedidoId: p.id,
-        pedidoNumero: p.pedidoNumero,
-        pedidoStatus: p.status,
-        mensagens,
-        comRobo: linhas(robo)[0]?.chat_robo_responde === true,
-      },
+      conversa: { ...doPedido, ultima, mensagens, comRobo: linhas(robo)[0]?.chat_robo_responde === true },
     };
   }
 

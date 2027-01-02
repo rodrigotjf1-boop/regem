@@ -8,6 +8,7 @@ import { cnpjComLetras } from '@/lib/br';
 import { FALTA_SO_PARA_RETIRAR } from './bebida-so-retirada';
 import { faltaNoEndereco } from './endereco-da-entrega';
 import { dadosNaEntrega, type TemplateChave } from './tipos-template';
+import { faltaNoTroco } from './troco-do-pedido';
 
 export type Etapa = 'sacola' | 'entrega' | 'dados' | 'pagamento' | 'revisar';
 export type Falta = { campo: string; mensagem: string } | null;
@@ -83,6 +84,8 @@ export type EstadoFalta = {
   formasCartao: string[];
   /** Nada a pagar (o prêmio da fidelidade cobriu o pedido — ERR-1978): a forma de pagamento não é pedida. */
   nadaAPagar?: boolean;
+  /** O que o cliente paga na porta, para conferir a nota do troco; `null` = ainda não dá para dizer (frete a calcular, sinal). */
+  aPagarNaPorta?: number | null;
 };
 
 const umaCasa = (n: number) => (Math.round(n * 10) / 10).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
@@ -189,6 +192,9 @@ function faltaPagamento(s: EstadoFalta): Falta {
   if (!s.nadaAPagar) {
     if (!s.isIndustria && s.pagamentos.length > 0 && !c.forma) return { campo: 'forma', mensagem: 'Escolha como vai pagar' };
     if (c.forma === 'cartao' && s.formasCartao.length > 0 && !c.bandeira) return { campo: 'bandeira', mensagem: 'Escolha o cartão' };
+    // Em dinheiro: a nota do troco, ou "Não preciso de troco" (ERR-2187).
+    const troco = s.isIndustria ? null : faltaNoTroco({ forma: c.forma, troco: c.troco, semTroco: c.semTroco, aPagar: s.aPagarNaPorta });
+    if (troco) return { campo: 'troco', mensagem: troco };
   }
   // O CNPJ com letras (alfanumérico) que confere: a nota fiscal ainda não sai com ele — o servidor recusa pela mesma regra
   // (`cnpjComLetras`) e com o mesmo motivo. Letra que não forma esse CNPJ segue para a conferência dos números, como lá.

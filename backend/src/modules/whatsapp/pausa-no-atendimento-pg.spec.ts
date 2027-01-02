@@ -82,7 +82,7 @@ descrever('pausa no atendimento (Postgres)', () => {
   });
   afterAll(async () => {
     if (empresas.length) {
-      for (const t of ['pausa_aviso_cliente', 'pausa_canal', 'cardapio_config'])
+      for (const t of ['pedido_externo', 'pausa_aviso_cliente', 'pausa_canal', 'cardapio_config'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
@@ -117,6 +117,35 @@ descrever('pausa no atendimento (Postgres)', () => {
     // Outro cliente na mesma pausa: avisado também.
     expect(await porteiro.decidir(msg('5521999990003', { nome: null }))).toBe('respondido');
     expect(enviados[1].texto).toContain('Oi! Estamos com *muitos pedidos agora*');
+  });
+
+  it('ERR-2193: quem tem pedido em andamento, ou recente, não recebe a mensagem da pausa — vai ao robô, e nada é contado', async () => {
+    const { t, gestor, msg } = await loja();
+    await pausas.pausar(gestor, null, { canais: ['cardapio'], motivo: 'pedidos', tempo: { minutos: 30 } });
+    const pedido = (telefone: string, status: string, horas: number, tel2: string | null = null) =>
+      q(
+        `insert into pedido_externo (tenant_id, canal, client_ref, cliente_nome, cliente_telefone, cliente_telefone2, tipo, itens, total, status, criado_em)
+         values ($1, 'cardapio', $2, 'Cliente', $3, $4, 'entrega', '[]'::jsonb, 30, $5, now() - make_interval(mins => $6)) returning id`,
+        [t, `ref-${randomUUID()}`, telefone, tel2, status, Math.round(horas * 60)],
+      );
+    await pedido('21999990011', 'confirmado', 0.5); // na cozinha; o WhatsApp manda sem o nono dígito
+    await pedido('(21) 99999-0012', 'despachado', 1);
+    await pedido('21999990013', 'concluido', 2); // acabou de receber: a conversa ainda é do pedido
+    await pedido('21988880000', 'confirmado', 1, '21999990014'); // o outro telefone do pedido
+    await pedido('21999990015', 'confirmado', 20); // o agendado de ontem
+    for (const de of ['552199990011', '5521999990012', '5521999990013', '5521999990014', '5521999990015']) expect([de, await porteiro.decidir(msg(de))]).toEqual([de, 'segue']);
+    expect(enviados).toHaveLength(0);
+    expect(await q(`select count(*)::int as n from pausa_aviso_cliente where tenant_id = $1`, [t])).toEqual([{ n: 0 }]);
+    // O pedido cancelado, o de ontem já entregue e o de outra empresa não contam: a mensagem da pausa vai.
+    await pedido('21999990016', 'cancelado', 0.2);
+    await pedido('21999990017', 'concluido', 20);
+    const outra = await loja();
+    await q(
+      `insert into pedido_externo (tenant_id, canal, client_ref, cliente_nome, cliente_telefone, tipo, itens, total, status)
+       values ($1, 'cardapio', $2, 'Cliente', '21999990018', 'entrega', '[]'::jsonb, 30, 'confirmado')`,
+      [outra.t, `ref-${randomUUID()}`],
+    );
+    for (const de of ['5521999990016', '5521999990017', '5521999990018']) expect([de, await porteiro.decidir(msg(de))]).toEqual([de, 'respondido']);
   });
 
   it('Direct e Messenger: a mensagem vai sem o negrito, pela chave da conversa', async () => {

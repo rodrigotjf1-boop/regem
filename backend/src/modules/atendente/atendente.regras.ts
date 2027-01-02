@@ -4,6 +4,7 @@ import { esconderDocumentosNoTexto } from '../../common/documento-no-texto';
 import { semMarcas } from '../../common/texto-de-fora';
 import { confirmaDepoisDeEntender, ehConfirmacaoDoResumo } from '../cardapio/robo-resumo';
 import { partirAReacao, separarCardapio, separarLocal, separarPrint } from '../whatsapp/formato-da-resposta';
+import { PAGINA_DE_VAGAS } from '../whatsapp/links-do-robo';
 import type { MarcaDoAssunto } from './fora-do-assunto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1914,6 +1915,36 @@ export function linkDeOutroLugar(texto: string, ensinados: readonly string[], co
     }
   }
   return null;
+}
+
+const FALA_DE_VAGA =
+  /(?<!\p{L})(?:vagas?|empregos?|curr[ií]culos?|trabalhar|trabalhe|contrata(?:r|m|ndo|[cç][aã]o|[cç][oõ]es)|entrevistas?|candidat\p{L}*|freelas?|freelancers?)(?!\p{L})/iu;
+/**
+ * O LINK DAS VAGAS NO LUGAR DO CARDÁPIO (a noite de 01/01/2027, ERR-2189): o cliente escreveu só "Cardápio" e recebeu "aqui está o nosso
+ * cardápio" com a página de vagas — os dois links são do mesmo site, e o botão embaixo dizia "Ver cardápio". O link das vagas só vale
+ * quando alguém falou de vaga, emprego ou currículo (na resposta, na pergunta ou na vez anterior, fora dos endereços) e a frase que o
+ * apresenta não é a do cardápio. Devolve o endereço errado, como está no texto.
+ */
+export function linkDasVagasForaDoAssunto(texto: string, conversa: readonly unknown[]): string | null {
+  const semEnderecos = (x: unknown) => String(x ?? '').replace(ENDERECO_NA_RESPOSTA, ' ');
+  const falado = [texto, ...conversa].map(semEnderecos).join('\n');
+  let anuncio = '';
+  for (const linha of String(texto ?? '').split('\n')) {
+    const daLinha = semEnderecos(linha).trim();
+    if (daLinha) anuncio = daLinha;
+    for (const m of linha.matchAll(ENDERECO_NA_RESPOSTA)) {
+      if (!PAGINA_DE_VAGAS.test(m[0]) || !doNossoSite(m[0])) continue;
+      const comoCardapio = assuntoDoLink(anuncio) === 'cardapio' && !FALA_DE_VAGA.test(anuncio);
+      if (comoCardapio || !FALA_DE_VAGA.test(falado)) return m[0].replace(/[).,!?;:*_]+$/, '');
+    }
+  }
+  return null;
+}
+
+/** O endereço é do site do cardápio (o mesmo das vagas e do acompanhar)? */
+function doNossoSite(endereco: string): boolean {
+  const pagina = paginaDoLink(endereco);
+  return !!pagina && pagina.split(/[/?]/)[0] === siteDoCardapio();
 }
 
 /** O cliente fala do link agora ("cadê o link?", "manda o cardápio de novo", "não abriu"): o link pode ir de novo. */

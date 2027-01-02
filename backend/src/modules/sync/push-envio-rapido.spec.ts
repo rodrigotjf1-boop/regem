@@ -25,6 +25,7 @@ describe('o que é envio rápido (a regra)', () => {
     expect(ehEnvioRapido([lote('produto')])).toBe(true);
     expect(ehEnvioRapido([lote('produto_pausa_estoque')])).toBe(true);
     expect(ehEnvioRapido([lote('pedido_externo', 200)])).toBe(true);
+    expect(ehEnvioRapido([lote('pausa_canal')])).toBe(true); // a pausa do cardápio e do iFood feita na loja (ERR-2197)
   });
 
   it('o ciclo do daemon não é: assinado, vários lotes, outra tabela, grande ou torto', () => {

@@ -4,6 +4,7 @@ import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { idPausaDoCanal } from '../../common/id-deterministico';
 import { montarMensagemDaPausa, pausaVigenteDoCanal, pedeOAudio } from '../../common/pausa-do-canal';
+import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { RoboRespostaService } from './robo-resposta.service';
 import { definirPorteiroDaPausa } from './juntar-mensagens';
 
@@ -19,7 +20,7 @@ const FORA_DA_PAUSA = /^(teste|chat|cm):/;
  * é respondida pelo Regem com a mensagem pronta da pausa — formatada, com o nome, o motivo e a hora de volta — e não vai
  * ao robô. Uma vez por cliente em cada pausa (estender não avisa de novo; pausar de novo, sim). As mensagens seguintes vão
  * ao robô como sempre: ele sabe da pausa pelo `consultar_loja` (o `resumoDaLoja` traz a pausa e a mensagem de ausência
- * vira a da pausa).
+ * vira a da pausa). Quem já tem pedido não a recebe: a mensagem dele é sobre o pedido (`jaTemPedido`).
  *
  * Por que o Regem manda e não o robô: o robô do n8n escreve curto e sem formatação ("no máximo 3 frases, sem markdown") —
  * a mensagem pedida pelo dono é a formatada, com espaços e emojis. Sai pela MESMA porta das respostas do robô
@@ -62,6 +63,7 @@ export class PausaNoAtendimentoService implements OnModuleInit, OnModuleDestroy 
       if (!cfg) return 'segue';
       const pausa = await pausaVigenteDoCanal(this.db, tenantId, cfg.unidade_id ?? null, 'cardapio', agora);
       if (!pausa?.pausadoEm) return 'segue';
+      if (await this.jaTemPedido(tenantId, chave, agora)) return 'segue';
       // A contagem sobe na MESMA instrução: duas mensagens juntas dão 1 e 2, nunca duas "primeira".
       const [c] = linhas(
         await this.db.execute(sql`
@@ -102,5 +104,28 @@ export class PausaNoAtendimentoService implements OnModuleInit, OnModuleDestroy 
       this.logger.warn(`pausa no atendimento não decidida (${e?.code ?? e?.message ?? e}): a mensagem vai ao robô`);
       return 'segue';
     }
+  }
+
+  /**
+   * QUEM JÁ TEM PEDIDO fala do pedido dele (ERR-2193): na noite de 01/01, 37 clientes com o pedido na cozinha ou na rua perguntaram
+   * "já saiu?" e receberam "estamos pausados" no lugar da resposta. Com um pedido das últimas 6 horas que não foi cancelado (ou um
+   * ainda em andamento de até 2 dias, o agendado), a mensagem vai ao robô, que sabe da pausa e responde pelos dois. Nada é contado: se
+   * ele ficar sem pedido, a mensagem da pausa ainda é a primeira. Instagram e Messenger não têm o telefone: seguem como antes.
+   */
+  private async jaTemPedido(tenantId: string, chave: string, agora: Date): Promise<boolean> {
+    if (/^(ig|fb):/.test(chave)) return false;
+    const telefone = chaveTelefone(chave);
+    if (!telefone) return false;
+    const de = (horas: number) => new Date(agora.getTime() - horas * 3600_000).toISOString();
+    const [achado] = linhas(
+      await this.db.execute(sql`
+        select 1 as tem from pedido_externo pe
+         where pe.tenant_id = ${tenantId}::uuid and pe.criado_em >= ${de(48)}::timestamptz
+           and pe.status <> 'cancelado'
+           and (pe.criado_em >= ${de(6)}::timestamptz or pe.status not in ('entregue', 'concluido'))
+           and (${sqlChaveTelefone(sql`pe.cliente_telefone`)} = ${telefone} or ${sqlChaveTelefone(sql`pe.cliente_telefone2`)} = ${telefone})
+         limit 1`),
+    );
+    return !!achado;
   }
 }

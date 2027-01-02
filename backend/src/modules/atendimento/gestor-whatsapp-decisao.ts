@@ -26,7 +26,7 @@ export const LIMITES_DO_ACEITE = [0, 3000, 5000, 10000, 20000] as const;
 export const LIMITE_PADRAO = 10000;
 
 // Os nomes dos motivos como a equipe fala — os mesmos da tela (`disputa-ifood.tsx` MOTIVO_IFOOD; `pedido-99.tsx`).
-const MOTIVO_IFOOD: Record<string, string> = {
+export const MOTIVO_IFOOD: Record<string, string> = {
   HIGH_STORE_DEMAND: 'Loja em capacidade máxima',
   UNKNOWN_ISSUE: 'Problema não especificado',
   CUSTOMER_SATISFACTION: 'Satisfação do cliente',
@@ -36,6 +36,14 @@ const MOTIVO_IFOOD: Record<string, string> = {
   PRODUCT_QUALITY: 'Qualidade do produto',
   LATE_DELIVERY: 'Entrega atrasada',
   CUSTOMER_REQUEST: 'Solicitação do cliente',
+  // Os de propor mais tempo e de aceitar, como o iFood mandou nas disputas de verdade (ERR-2190).
+  LACK_OF_DRIVERS: 'Falta de entregadores',
+  DRIVER_IS_ALREADY_AT_THE_ADDRESS: 'O entregador já está no endereço',
+  ORDER_OUT_FOR_DELIVERY: 'O pedido já saiu para entrega',
+  OPERATIONAL_ISSUES: 'Problemas na operação da loja',
+  STORE_SYSTEM_ISSUES: 'Problema no sistema da loja',
+  STORE_INTERNAL_DIFFICULTIES: 'Dificuldades internas da loja',
+  OTHER_REASONS: 'Outro motivo',
 };
 const MOTIVO_CANCELAMENTO_99: Record<string, string> = {
   preparing: 'O pedido já está em preparo',
