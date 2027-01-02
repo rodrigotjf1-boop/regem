@@ -7,6 +7,8 @@
 //  • "Ir para pagamento" vai ao pagamento (com o último pedido na conta, o endereço completado no meio voltava à sacola);
 //  • na volta à etapa, o endereço completo aparece resumido, com "Trocar"; e o pedido leva a rua, o número e o bairro;
 //  • o "R" que ficou guardado no aparelho: abre o formulário (sem endereço salvo) ou cede ao endereço salvo na conta;
+//  • o bairro atendido só em parte (02/01/2027): a marca na lista, o aviso no endereço e no pagamento com a pergunta pronta para o
+//    WhatsApp da loja, e nada disso no bairro inteiro; e o pedido diz há quantos segundos o item entrou na sacola (a pausa no meio);
 //  • nenhuma barra para o lado e nenhum erro de script.
 import { responder, umaLinha } from './comum.mjs';
 import { MENU as MENU_BASE } from './cardapio-para-voce.mjs';
@@ -18,6 +20,12 @@ const MENU = {
   tipos: { delivery: true, retirada: true, local: false },
   abertoPorTipo: { entrega: true, retirada: true, local: false },
   bairros: [{ id: BAIRRO, nome: 'Jardim Um', taxa: 7 }],
+};
+const EM_PARTE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const MENU_EM_PARTE = {
+  ...MENU,
+  loja: { ...MENU.loja, whatsapp: '(21) 90000-0000' },
+  bairros: [...MENU.bairros, { id: EM_PARTE, nome: 'Vila Exemplo (Parcial Consultar area)', nomeCurto: 'Vila Exemplo', soEmParte: true, taxa: 13 }],
 };
 const SALVO = { id: 'e1', apelido: 'Casa', logradouro: 'Rua das Palmeiras', numero: '8', bairro: 'Jardim Um', bairroId: BAIRRO, referencia: '', principal: true };
 const ULTIMO = { id: 'p1', displayId: '7', status: 'concluido', tipo: 'entrega', formaPagamento: 'pix', total: 49.9, itens: [], criadoEm: '2026-12-20T22:00:00.000Z' };
@@ -37,7 +45,7 @@ const medir = (page) =>
   });
 
 export default async function roteiroEnderecoLetraALetra({ nav, base, ok, foto, larguras }) {
-  async function abrir(w, { nome = '', guardado = null, enderecos = [] } = {}) {
+  async function abrir(w, { nome = '', guardado = null, enderecos = [], menu = MENU } = {}) {
     const pedidos = [];
     const ctx = await nav.newContext({ viewport: { width: w, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript(
@@ -53,7 +61,7 @@ export default async function roteiroEnderecoLetraALetra({ nav, base, ok, foto, 
     await page.route('**/socket.io/**', (r) => r.abort());
     await page.route('**/api/v1/**', async (route) => {
       const p = new URL(route.request().url()).pathname.replace(/^.*\/api\/v1/, '');
-      if (p === `/publico/cardapio/${TOKEN}`) return responder(route, MENU);
+      if (p === `/publico/cardapio/${TOKEN}`) return responder(route, menu);
       if (p === `/publico/cardapio/${TOKEN}/cliente`)
         return responder(route, { cliente: { id: 'c1', nome, telefone: '21900000000' }, enderecos, historico: [ULTIMO], promocoes: { respondeu: true } });
       if (p === `/publico/cardapio/${TOKEN}/pedido`) {
@@ -157,6 +165,54 @@ export default async function roteiroEnderecoLetraALetra({ nav, base, ok, foto, 
       ok(erros.length === 0, `${onde} · nenhum erro de script${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
     } catch (e) {
       ok(false, `${onde} · o endereço salvo apareceu (${umaLinha(String(e?.message ?? e))})`);
+    } finally {
+      await ctx.close();
+    }
+
+    // 4) O bairro que a loja atende só em parte: o cliente lê antes de pagar e pergunta à loja com um toque.
+    ({ ctx, page, erros, pedidos } = await abrir(w, { menu: MENU_EM_PARTE }));
+    onde = `${w}px, bairro em parte`;
+    try {
+      const aviso = page.locator('[data-bairro-em-parte]');
+      const pergunta = async () => new URL((await aviso.getByRole('link', { name: 'Confirmar pelo WhatsApp' }).getAttribute('href')) ?? 'x:').searchParams.get('text') ?? '';
+      await irAteAEntrega(page);
+      await page.locator('#lp-bairro').waitFor({ timeout: 15000 });
+      const opcoes = umaLinha((await page.locator('#lp-bairro option').allInnerTexts()).join(' | '), 200);
+      ok(/Vila Exemplo \(só uma parte\) · R\$\s?13,00/.test(opcoes) && !/Parcial|Consultar/i.test(opcoes), `${onde} · a lista marca o bairro, sem o texto do cadastro (${opcoes})`);
+      await page.locator('#lp-bairro').selectOption(BAIRRO);
+      ok((await aviso.count()) === 0, `${onde} · o bairro inteiro não tem aviso`);
+      await page.locator('#lp-bairro').selectOption(EM_PARTE);
+      await aviso.waitFor({ timeout: 5000 });
+      const texto = umaLinha(await aviso.innerText(), 200);
+      ok(/Entregamos só em parte de Vila Exemplo/.test(texto) && /Confirme o seu endereço com a loja antes de pagar/.test(texto), `${onde} · o aviso no endereço (${texto})`);
+      ok(/Moro em Vila Exemplo/.test(await pergunta()), `${onde} · sem a rua, a pergunta leva o bairro (${await pergunta()})`);
+      const link = await aviso.getByRole('link', { name: 'Confirmar pelo WhatsApp' }).evaluate((el) => ({ linha: getComputedStyle(el).textDecorationLine, alto: Math.round(el.getBoundingClientRect().height) }));
+      ok(link.linha === 'underline' && link.alto >= 44, `${onde} · o botão do WhatsApp parece um link e cabe no dedo (${JSON.stringify(link)})`);
+      await digitar(page, '#lp-nome', 'Ana Souza');
+      await digitar(page, '#lp-rua', 'Rua das Flores');
+      await digitar(page, '#lp-num', '45');
+      ok((await pergunta()).endsWith('Rua das Flores, 45, Vila Exemplo'), `${onde} · com a rua, a pergunta leva o endereço (${await pergunta()})`);
+      let achados = await medir(page);
+      ok(!achados.length, `${onde} · o endereço sem barra para o lado (${achados.join(' | ')})`);
+      if (w === 375) await aviso.screenshot({ path: foto(`bairro-em-parte-${w}.png`) });
+      await page.locator('button.p-btn').last().click();
+      await page.locator('[data-campo="forma"]').first().waitFor({ timeout: 15000 });
+      ok(await aviso.isVisible(), `${onde} · o aviso também no pagamento, antes de pagar`);
+      achados = await medir(page);
+      ok(!achados.length, `${onde} · o pagamento sem barra para o lado (${achados.join(' | ')})`);
+      if (w === 375) await page.screenshot({ path: foto(`bairro-em-parte-pagamento-${w}.png`) });
+      await page.locator('button.p-btn').last().click();
+      for (let i = 0; i < 40 && !pedidos.length; i++) await page.waitForTimeout(100);
+      const p = pedidos[0] ?? {};
+      const ha = p.itensHaSegundos;
+      ok(
+        p.bairroId === EM_PARTE && Array.isArray(ha) && ha.length === 1 && Number.isInteger(ha[0]) && ha[0] >= 0 && ha[0] < 600,
+        `${onde} · o pedido leva o bairro e há quantos segundos o item entrou (${JSON.stringify({ bairro: p.bairroId === EM_PARTE, ha })})`,
+      );
+      ok(erros.length === 0, `${onde} · nenhum erro de script${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
+    } catch (e) {
+      ok(false, `${onde} · o aviso chegou até o pagamento (${umaLinha(String(e?.message ?? e))})`);
+      await page.screenshot({ path: foto(`bairro-em-parte-${w}-erro.png`) }).catch(() => {});
     } finally {
       await ctx.close();
     }

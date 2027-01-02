@@ -338,14 +338,15 @@ export function formasDaChave(chave: string): string[] {
 }
 
 /**
- * O pedido que começou antes do fechamento (D3 da noite de 22/12/2026): o que o atendente diz ao cliente — a hora em que a
- * loja fechou e o último minuto para terminar (`fechouEm` é o fim do minuto do fechamento; `ate`, o fim da tolerância).
+ * O pedido que começou antes do fechamento (D3 da noite de 22/12/2026) ou da PAUSA (02/01/2027): o que o atendente diz ao cliente — a
+ * hora em que a loja fechou ou pausou e o último minuto para terminar (`fechouEm` é o fim do minuto do fechamento, ou o instante da
+ * pausa; `ate`, o fim da tolerância).
  */
-export function textoDoFechamento(t: { fechouEm: Date; ate: Date }): string {
-  const fechou = emSaoPaulo(new Date(t.fechouEm.getTime() - 60_000)).hora;
+export function textoDoFechamento(t: { fechouEm: Date; ate: Date; pausa?: boolean }): string {
+  const fechou = emSaoPaulo(t.pausa ? t.fechouEm : new Date(t.fechouEm.getTime() - 60_000)).hora;
   const ultimo = emSaoPaulo(new Date(t.ate.getTime() - 60_000)).hora;
   return (
-    `A loja fechou às ${fechou}, mas este pedido começou antes: dá para terminar até ${ultimo}. ` +
+    `A loja ${t.pausa ? 'pausou os pedidos' : 'fechou'} às ${fechou}, mas este pedido começou antes: dá para terminar até ${ultimo}. ` +
     'Diga isso ao cliente numa frase e siga sem demora para fechar o pedido.'
   );
 }
@@ -4626,10 +4627,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       }
     }
     // O pedido que começou antes do fechamento (D3 da noite de 22/12/2026): os itens entraram antes de a loja fechar pelo
-    // horário — termina até 10 min depois, pela MESMA regra do registro (`receberPedido`). A pausa e a loja fechada à mão
-    // não têm tolerância.
+    // horário, ou de pausar os pedidos — termina até 10 min depois, pela MESMA regra do registro (`receberPedido`). A loja
+    // fechada à mão não tem tolerância.
     const tolerancia =
-      !abertos.includes(tipo) && !agendadoAqui && !menu?.pausa
+      !abertos.includes(tipo) && !agendadoAqui
         ? await this.cardapio.terminaDepoisDoFechamento(ctx.token, tipo, quandoEntraram((await this.carrinhoAberto(ctx))?.itens as Linha[]))
         : null;
     if (!abertos.includes(tipo) && !agendadoAqui && !tolerancia) {
@@ -5288,13 +5289,13 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const en: any = c?.entrega ?? null;
     let tipo: 'entrega' | 'retirada' | null = en?.tipo === 'entrega' || en?.tipo === 'retirada' ? en.tipo : null;
     if (!tipo && oferecidos.length === 1) tipo = oferecidos[0];
-    // O pedido que começou antes do fechamento (D3): o resumo segue até 10 min depois, pela MESMA regra do registro. O tipo na
+    // O pedido que começou antes do fechamento (D3) ou da pausa: o resumo segue até 10 min depois, pela MESMA regra do registro. O tipo na
     // tolerância conta como ABERTO em tudo o que vem depois: na noite de 25/12/2026, com o pedido agendado ligado, a condução via
     // "nenhum tipo aberto" e trocava o "Pode registrar" de um pedido pronto por horários do dia seguinte. Sem o tipo dito, vale o
     // que estiver na tolerância (o cliente ainda escolhe entre entrega e retirada).
-    let tolerancia: { fechouEm: Date; ate: Date } | null = null;
+    let tolerancia: { fechouEm: Date; ate: Date; pausa?: true } | null = null;
     const naTolerancia: ('entrega' | 'retirada')[] = [];
-    if (linhas.length && !menu?.pausa)
+    if (linhas.length)
       for (const t of tipo ? [tipo] : oferecidos) {
         if (abertos.includes(t)) continue;
         const ate = await this.cardapio.terminaDepoisDoFechamento(ctx.token, t, quandoEntraram(c?.itens as Linha[]));

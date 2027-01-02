@@ -20,6 +20,8 @@ import { textoSoParaRetirar, TITULO_SO_PARA_RETIRAR } from './bebida-so-retirada
 import { textoDaRecusa, TITULO_DA_RECUSA } from './retirada-recusada';
 import { TextoDoAviso } from './escolhas-da-entrada';
 import { pagaEmDinheiro } from './troco-do-pedido';
+import { bairroNaLista } from './bairro-em-parte';
+import { AvisoBairroEmParte } from './aviso-bairro-em-parte';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -751,6 +753,7 @@ function Endereco({ c }: { c: Cardapio }) {
             Trocar
           </button>
         </div>
+        <AvisoBairroEmParte c={c} />
         <NotaFrete c={c} />
       </div>
     );
@@ -793,10 +796,11 @@ function Endereco({ c }: { c: Cardapio }) {
             <option value="">{c.bairros.length ? 'Escolha o bairro' : 'Sem área de entrega cadastrada'}</option>
             {c.bairros.map((b: any) => (
               <option key={b.id} value={b.id}>
-                {b.nome} · {c.gratisAcima || Number(b.taxa) === 0 ? 'grátis' : brl(Number(b.taxa))}
+                {bairroNaLista(b)} · {c.gratisAcima || Number(b.taxa) === 0 ? 'grátis' : brl(Number(b.taxa))}
               </option>
             ))}
           </select>
+          <AvisoBairroEmParte c={c} />
         </div>
       )}
       <div className="c-f">
@@ -1374,6 +1378,11 @@ function EtapaPagamento({ c }: { c: Cardapio }) {
   const op = OPCOES_TEMPLATE[c.template];
   return (
     <>
+      {c.bairroEmParte && (
+        <div className="c-sec">
+          <AvisoBairroEmParte c={c} />
+        </div>
+      )}
       <FormasPagamento c={c} />
       <Beneficios c={c} semCupom={op.cupomNaSacola} />
       <ObservacaoDoPedido c={c} />
@@ -1421,6 +1430,7 @@ function EtapaRevisar({ c }: { c: Cardapio }) {
             Trocar
           </button>
         </div>
+        <AvisoBairroEmParte c={c} />
         <div className="c-card" data-campo="tipo">
           <Ic n="clock" />
           <div>

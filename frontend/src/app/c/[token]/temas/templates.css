@@ -664,6 +664,7 @@ body.tema-escuro .p-root.tpl-fluxo{--p-bg:#0B1620;--p-surf:#12212E;--p-card:#0F1
 .p-root .p-btn2:disabled{opacity:.5;cursor:not-allowed}
 .p-root .p-aviso-0{margin:0}
 .p-root .p-aviso > div{display:grid;gap:2px;min-width:0;flex:1}
+.p-root .p-aviso .ir{justify-self:start;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:13px;text-decoration:underline;text-underline-offset:2px}
 .p-root .p-dim-alto{z-index:32}
 .p-root .p-modal-alto{z-index:33}
 .p-root .p-modal .ac-row h3{margin:0}

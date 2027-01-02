@@ -37,6 +37,8 @@ import { formasComARecusa, recusaDaRetirada, recusaQueVale, type RetiradaRecusad
 import { templateDe, type TemplateChave } from './tipos-template';
 import { useInteresseDoCardapio } from './interesse-do-cardapio';
 import { trocoParaEnviar } from './troco-do-pedido';
+import { comNomeCurto, type BairroDoMenu } from './bairro-em-parte';
+import { entradasDepois, haSegundos } from './sacola-na-pausa';
 import { chaveDaConferencia, codigoDoCupom, conferirNoEnvio, cupomNoEnvio, guardadoNoCampo, type CupomConferido } from './cupom-na-tela';
 import { ehObrigatorio, juntarNaSacola, linhaDaSacola, marcadasDeFabrica } from './escolhas-do-produto';
 import { avisoDeNovo, cartaoDeNovo, linhasProntas, montarDeNovo, nadaParaRepetir, pedeEscolha, type ItemDeNovo } from './pedir-de-novo';
@@ -235,7 +237,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
   const isServico = loja?.ramo === 'servicos';
   const isIndustria = loja?.ramo === 'industria';
   const produtos: any[] = useMemo(() => menu?.produtos ?? [], [menu]);
-  const bairros: any[] = useMemo(() => menu?.bairros ?? [], [menu]);
+  const bairros: any[] = useMemo(() => (menu?.bairros ?? []).map(comNomeCurto), [menu]);
   // Distância (faixas) ou área DESENHADA no mapa (mig 425): as duas acham a entrega pelo PONTO do cliente (não pelo bairro).
   const areaMapa = loja?.areaModo === 'mapa';
   const areaRaio = loja?.areaModo === 'raio';
@@ -525,6 +527,11 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
   // ───────────────────────── carrinho ─────────────────────────
   const total = useMemo(() => cart.reduce((s, i) => s + i.preco * i.qtd, 0), [cart]);
   const qtdItens = cart.reduce((s, i) => s + i.qtd, 0);
+  // Quando cada item entrou na sacola: a loja que pausa no meio deixa quem já montava o pedido terminar (`sacola-na-pausa.ts`).
+  const entradas = useRef<{ em: number[]; qtd: number }>({ em: [], qtd: 0 });
+  useEffect(() => {
+    entradas.current = { em: entradasDepois(entradas.current.em, entradas.current.qtd, qtdItens, Date.now()), qtd: qtdItens };
+  }, [qtdItens]);
 
   /** Produto que pede escolha antes de entrar na sacola (variação ou grupo obrigatório). */
   const precisaEscolha = useCallback(
@@ -757,6 +764,8 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     [areaRaio, loja, chk.lat, chk.lng],
   );
   const bairroSel = bairros.find((b) => b.id === chk.bairroId);
+  // O bairro que a loja atende só em parte: o cliente confirma o endereço antes de pagar (só na loja que cobra pelo bairro da lista).
+  const bairroEmParte: BairroDoMenu | null = entregaSel && !precisaPonto && bairroSel?.soEmParte ? bairroSel : null;
   // Além da maior faixa (ERR-470) ou fora de todas as áreas desenhadas, pelo PONTO: o pedido não sai — antes até do frete
   // grátis e do cupom (o servidor recusa igual).
   const foraPeloPonto = useMemo(() => {
@@ -1290,6 +1299,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
         observacao: String(chk.observacao ?? '').replace(/\s+/g, ' ').trim() || undefined,
         // Pedido igual (mig 360): só o "sim" do cliente manda — e só `true` de verdade vale no servidor.
         confirmarRepetido: opts.confirmarRepetido === true ? true : undefined,
+        itensHaSegundos: haSegundos(entradas.current.em, Date.now()),
         itens: cart.map((i) => ({
           produtoId: i.produtoId,
           variacaoId: i.variacaoId,
@@ -1524,7 +1534,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     cart, qtdItens, total, mudarQtd, removeItem, soParaRetirar, upsell: upsellFinal, reordenar, reordenarUltimo, repetindo, pecaDeNovo, paraVoce,
     // checkout
     chk, setChk, etapas, falta, avancar, abrirSacola, fecharCheckout, podeExpresso, trocarNoExpresso, ultimoDoPerfil,
-    encAtiva, enc, agendar, km, bairroSel,
+    encAtiva, enc, agendar, km, bairroSel, bairroEmParte,
     // Pedido agendado (mig 455): ligado, os dados do menu e o modo escolhido.
     agAtivo, agendado, modoAgenda, pagamentosDoPedido, soPix,
     taxa, taxaPendente, foraDaArea, areaDaEntrega, minimoDaArea, desc, cupomOk, cupomGuardado, aplicarCupom, tirarCupom, cuponsSugeridos,

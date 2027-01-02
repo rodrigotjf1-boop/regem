@@ -23,6 +23,10 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **A pausa deixa terminar quem já montava o pedido, e o aviso do bairro atendido só em parte (02/01/2027; sem migration) — só da nuvem, vale no
+  merge.** Quem pôs item na sacola antes de a loja pausar termina em até 10 minutos, no cardápio online e no WhatsApp. O bairro com "parcial" ou
+  "consultar" no nome mostra, antes do pagamento, que a entrega é só em parte dele, com o botão para perguntar à loja. O atendente confere o bairro dito na primeira mensagem antes de montar o pedido (ERR-2199).
+
 - **O aviso que se repete não toma mais a vez do boleto e do resumo, no Mister (ERR-2198; 02/01/2027; sem migration) — depois do `.exe` 1.30.27;
   SÓ DA NUVEM: vale com o deploy do merge.** Numa noite com muitos pedidos parados, os avisos deles enchiam sozinhos o limite de 40 mensagens
   por dia, e o boleto que vencia e o resumo do dia ficavam segurados. Agora o assunto que se repete para em 30 no dia e 9 na hora, e as vagas que

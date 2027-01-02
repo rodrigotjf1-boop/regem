@@ -1,4 +1,5 @@
 import { fechouHaPouco, terminaDepoisDoFechamento } from './horario-da-data';
+import { entradasDaSacola, prazoDepoisDaPausa, terminaDepoisDaPausa } from './pausa-do-canal';
 import { carimbarLinhas, quandoEntraram, semCarimbo, type Linha } from '../modules/cardapio/robo-pedido';
 import { estavel, textoDoFechamento } from '../modules/cardapio/robo-pedido.service';
 
@@ -8,6 +9,44 @@ import { estavel, textoDoFechamento } from '../modules/cardapio/robo-pedido.serv
 const SEMANA = [0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre: '18:00', fecha: '00:30', ativo: true }));
 // "Agora" em São Paulo (UTC−3).
 const em = (dia: string, hhmm: string, s = '00') => new Date(`${dia}T${hhmm}:${s}-03:00`);
+
+// O dono, 02/01/2027: "os clientes que já tinham iniciado seus pedidos, tudo bem terminarem" — e depois disso, ninguém passa.
+describe('o pedido que começou antes da PAUSA (o mesmo prazo de 10 minutos)', () => {
+  const pausa = { pausadoEm: em('2027-01-01', '22:49', '14').toISOString() };
+  const fim = em('2027-01-01', '22:59', '14');
+
+  it('o prazo conta do instante da pausa; passou, ou sem a hora dela, não há prazo', () => {
+    expect(prazoDepoisDaPausa(pausa, em('2027-01-01', '22:50'))).toEqual({ pausouEm: new Date(pausa.pausadoEm), ate: fim });
+    expect(prazoDepoisDaPausa(pausa, em('2027-01-01', '22:59', '13'))).not.toBeNull();
+    expect(prazoDepoisDaPausa(pausa, fim)).toBeNull();
+    for (const semHora of [null, undefined, { pausadoEm: null }, { pausadoEm: 'x' }]) expect(prazoDepoisDaPausa(semHora as any, em('2027-01-01', '22:50'))).toBeNull();
+  });
+
+  it('termina quem pôs algum item na hora antes da pausa; quem começou depois dela, ou largou a sacola à tarde, não', () => {
+    const agora = em('2027-01-01', '22:55');
+    expect(terminaDepoisDaPausa(pausa, [em('2027-01-01', '22:40')], agora)).toEqual({ pausouEm: new Date(pausa.pausadoEm), ate: fim });
+    expect(terminaDepoisDaPausa(pausa, [em('2027-01-01', '22:40').toISOString(), em('2027-01-01', '22:54').toISOString()], agora)).not.toBeNull();
+    expect(terminaDepoisDaPausa(pausa, [em('2027-01-01', '22:50')], agora)).toBeNull();
+    expect(terminaDepoisDaPausa(pausa, [em('2027-01-01', '19:00')], agora)).toBeNull();
+    expect(terminaDepoisDaPausa(pausa, [], agora)).toBeNull();
+    expect(terminaDepoisDaPausa(pausa, [em('2027-01-01', '22:40')], em('2027-01-01', '23:05'))).toBeNull(); // passou dos 10 minutos
+    expect(terminaDepoisDaPausa(null, [em('2027-01-01', '22:40')], agora)).toBeNull();
+  });
+
+  it('a sacola do site diz há quantos segundos cada item entrou; o que não é número de segundos fica de fora', () => {
+    const agora = em('2027-01-01', '22:55');
+    expect(entradasDaSacola([900, 0, 12.4], agora)).toEqual([em('2027-01-01', '22:40'), agora, em('2027-01-01', '22:54', '48')]);
+    expect(entradasDaSacola([-5, Infinity, NaN, '900', null, 90_000], agora)).toEqual([]);
+    for (const torto of [undefined, null, 900, '900', { 0: 900 }]) expect(entradasDaSacola(torto, agora)).toEqual([]);
+    expect(entradasDaSacola(Array(5000).fill(1), agora)).toHaveLength(100);
+  });
+
+  it('o que o atendente diz: a hora da pausa e o último minuto', () => {
+    expect(textoDoFechamento({ fechouEm: new Date(pausa.pausadoEm), ate: fim, pausa: true })).toBe(
+      'A loja pausou os pedidos às 22:49, mas este pedido começou antes: dá para terminar até 22:58. Diga isso ao cliente numa frase e siga sem demora para fechar o pedido.',
+    );
+  });
+});
 
 describe('o pedido que começou antes do fechamento (D3)', () => {
   it('fechouHaPouco: o fim do minuto do fechamento, só nos 10 minutos depois dele', () => {

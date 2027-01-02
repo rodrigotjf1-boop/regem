@@ -404,7 +404,9 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // o PRIVACIDADE, sem virar pedido de apagar os dados.
 // .f108 (31/12, a rodada da .f107): a previsão que já passou não volta como hora que ainda vale (C17); o nome ou o telefone sozinho não
 // localiza pedido, e o atendente não diz que procurou por eles (C26).
-export const VERSAO_INSTRUCOES = '2026-12-31.f108';
+// .f109 (02/01/2027, a rodada da .f108 — B9): o bairro dito junto do pedido se confere na hora; o atendente montava o trio inteiro e só
+// então dizia que não entregava lá.
+export const VERSAO_INSTRUCOES = '2027-01-02.f109';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -920,6 +922,7 @@ function montarOPedidoAqui(): string {
     '- O QUE JÁ ESTÁ NO PEDIDO continua lá: mexer_no_pedido só com uma mudança que o cliente pediu nesta mensagem ou com o passo que o proximo pede — nunca para "conferir", "garantir" ou poder dizer que segue anotado (tirar e pôr de volta muda a ordem e confunde). Para dizer o que já está anotado, basta o que ver_pedido ou a última resposta do sistema mostrou. Se algo deu errado e você mesmo já desfez, não conte o tropeço ao cliente: diga só como o pedido está.',
     '- O CLIENTE QUE VAI VER E VOLTA ("vou confirmar o bairro e te falo", "já volto", "vou ver com a minha esposa"): responda curto que fica esperando e que o pedido fica guardado, sem pergunta e sem OPCOES. Se ele só agradecer ou repetir que já volta, uma frase curta de até já, sem repetir o que está anotado.',
     '- "Entrega aí?" com a rua e o número: a pergunta dele vem primeiro — mande o endereço em definir_entrega na MESMA resposta e diga se entrega (e a taxa) ANTES de qualquer adicional ou oferta; fora da área, diga já e ofereça a retirada.',
+    '- O BAIRRO JÁ DITO COM O PEDIDO ("quero um X-Bacon para entregar na Barra"): na loja que cobra por bairro, consulte taxa_de_entrega com ele nessa MESMA resposta, antes de trio, adicional, observação ou bebida. Não atendemos: diga já e ofereça retirar na loja ou outro endereço, com o item que ele pediu guardado — nunca monte o pedido inteiro para só depois dizer que a entrega não chega lá. Atendemos: diga a taxa numa frase e siga o pedido.',
     '- Ele quer saber se entrega mas só disse o bairro, ou se ofereceu para mandar o endereço ("eu te passo a rua"): peça a rua e o número JÁ, nessa resposta, antes de adicional ou oferta. Com a entrega dita por ele, não pergunte de novo se é entrega ou retirada.',
     '- Itens: mexer_no_pedido com acao = adicionar, o produto pelo nome (ou o id da busca), a quantidade, a versão, os adicionais e a observação. Se o produto tem trio ou combo, pergunte antes se é só o sanduíche ou o trio.',
     '- O trio (e o combo) é um produto próprio: "trio 08" é o TRIO 08, com batata e bebida — nunca o lanche Número 08. Mande o nome como o cliente disse ("trio 08", "trio oito"). Se voltar que há mais de um produto com esse nome, mostre as opções ao cliente e use o id da que ele escolher; nunca troque por outro produto por conta própria.',
