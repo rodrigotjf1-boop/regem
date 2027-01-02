@@ -23,6 +23,10 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **A pausa deixa terminar quem já montava o pedido, e o aviso do bairro atendido só em parte (02/01/2027; sem migration) — só da nuvem, vale no
+  merge.** Quem pôs item na sacola antes de a loja pausar termina em até 10 minutos, no cardápio online e no WhatsApp. O bairro com "parcial" ou
+  "consultar" no nome mostra, antes do pagamento, que a entrega é só em parte dele, com o botão para perguntar à loja. O atendente confere o bairro dito na primeira mensagem antes de montar o pedido (ERR-2199).
+
 - **Dez acertos da noite de 01/01 (ERR-2187 a ERR-2197; 02/01/2027; sem migration) — depois do `.exe` 1.30.27; METADE PEDE A LOJA.**
   **Precisa do `.zip` (ou do `.exe`) na loja com servidor:** o pedido que virou Pix e foi pago deixa de aparecer como "cobrar" em Retirada /
   Encomendas; a pausa do cardápio e do iFood feita no PC da loja vale na hora, e não em até 1 minuto; o botão do chat do iFood e da 99 abre a

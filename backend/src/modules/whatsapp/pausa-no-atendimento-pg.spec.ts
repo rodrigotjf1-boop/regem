@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
-import { comTravaDaEmpresa } from '../../common/corrida-de-catalogo';
+import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { MENSAGEM_DA_PAUSA_PADRAO, montarMensagemDaPausa } from '../../common/pausa-do-canal';
 import { PausaDoCanalService } from '../delivery/pausa-do-canal.service';
 import { PausaNoAtendimentoService } from './pausa-no-atendimento.service';
@@ -21,7 +21,8 @@ const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('pausa-no-atendimento-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(120_000);
 
-const MIGRATION = join(__dirname, '../../../../database/migrations', '395_pausa_aviso_ao_cliente.sql');
+// A 344 (o pedido montado na conversa) também é só da nuvem: quem estava montando quando a loja pausou termina.
+const MIGRATIONS = ['344_robo_carrinho.sql', '395_pausa_aviso_ao_cliente.sql'].map((m) => join(__dirname, '../../../../database/migrations', m));
 
 descrever('pausa no atendimento (Postgres)', () => {
   const pool = new Pool({ connectionString: URL_PG });
@@ -42,17 +43,20 @@ descrever('pausa no atendimento (Postgres)', () => {
   const empresas: string[] = [];
 
   async function aplicar() {
-    const c = await pool.connect();
-    try {
-      await c.query('begin');
-      await c.query(comTravaDaEmpresa(readFileSync(MIGRATION, 'utf8')));
-      await c.query('commit');
-    } catch (e) {
-      await c.query('rollback').catch(() => {});
-      throw e;
-    } finally {
-      c.release();
-    }
+    for (const m of MIGRATIONS)
+      await repetirNaCorridaDeCatalogo(async () => {
+        const c = await pool.connect();
+        try {
+          await c.query('begin');
+          if (!(await migrationJaCriada(c, m))) await c.query(comTravaDaEmpresa(readFileSync(m, 'utf8'))); // ERR-539
+          await c.query('commit');
+        } catch (e) {
+          await c.query('rollback').catch(() => {});
+          throw e;
+        } finally {
+          c.release();
+        }
+      });
   }
 
   async function loja(modelo: string | null = null) {
@@ -82,7 +86,7 @@ descrever('pausa no atendimento (Postgres)', () => {
   });
   afterAll(async () => {
     if (empresas.length) {
-      for (const t of ['pedido_externo', 'pausa_aviso_cliente', 'pausa_canal', 'cardapio_config'])
+      for (const t of ['pedido_externo', 'robo_carrinho', 'pausa_aviso_cliente', 'pausa_canal', 'cardapio_config'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
@@ -146,6 +150,27 @@ descrever('pausa no atendimento (Postgres)', () => {
       [outra.t, `ref-${randomUUID()}`],
     );
     for (const de of ['5521999990016', '5521999990017', '5521999990018']) expect([de, await porteiro.decidir(msg(de))]).toEqual([de, 'respondido']);
+  });
+
+  it('quem estava montando o pedido quando a loja pausou segue com o robô por 10 minutos; quem começou depois, não', async () => {
+    const { t, gestor, msg } = await loja();
+    await pausas.pausar(gestor, null, { canais: ['cardapio'], motivo: 'pedidos', tempo: { minutos: 30 } });
+    const carrinho = (telefone: string, haMin: number, status = 'aberto') =>
+      q(
+        `insert into robo_carrinho (tenant_id, telefone, telefone_chave, status, itens)
+         values ($1, $2, $2, $3, jsonb_build_array(jsonb_build_object('linha', 1, 'produtoId', gen_random_uuid(), 'quantidade', 1, 'em', $4::text)))`,
+        [t, telefone, status, new Date(Date.now() - haMin * 60_000).toISOString()],
+      );
+    await carrinho('21999990021', 5); // montava quando pausou
+    await carrinho('21999990022', -1); // o item entrou depois da pausa
+    await carrinho('21999990023', 5, 'registrado'); // o de antes, já fechado
+    expect(await porteiro.decidir(msg('5521999990021', { texto: 'dinheiro' }))).toBe('segue');
+    expect(await q(`select count(*)::int as n from pausa_aviso_cliente where tenant_id = $1`, [t])).toEqual([{ n: 0 }]);
+    for (const de of ['5521999990022', '5521999990023']) expect([de, await porteiro.decidir(msg(de))]).toEqual([de, 'respondido']);
+    // Passados os 10 minutos, a mensagem da pausa volta a ser a resposta.
+    await q(`update pausa_canal set pausado_em = now() - interval '11 minutes' where tenant_id = $1`, [t]);
+    await q(`update robo_carrinho set itens = jsonb_set(itens, '{0,em}', to_jsonb((now() - interval '15 minutes')::text)) where tenant_id = $1`, [t]);
+    expect(await porteiro.decidir(msg('5521999990021'))).toBe('respondido');
   });
 
   it('Direct e Messenger: a mensagem vai sem o negrito, pela chave da conversa', async () => {

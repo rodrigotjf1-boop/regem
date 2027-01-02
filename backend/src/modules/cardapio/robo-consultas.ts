@@ -175,9 +175,11 @@ function temCoordenadas(lat: unknown, lng: unknown): boolean {
  * de agora das instruções (`situacao-agora.ts`).
  */
 export function regraDaPausa(agendadoAtivo: boolean): string {
-  return agendadoAtivo
+  const regra = agendadoAtivo
     ? 'Pedido para agora ou para HOJE: não monte até reabrirmos (a volta é uma previsão). Pedido AGENDADO para OUTRO DIA (amanhã ou depois), dentro do horário daquele dia, pode: monte pela conversa e marque o horário com mexer_no_pedido acao = agendar — o sistema confere. Nunca diga que não dá para agendar outro dia por causa da pausa.'
     : 'Não monte pedido até lá.';
+  // Quem já estava montando quando a loja pausou termina até 10 min depois (02/01/2027, `terminaDepoisDaPausa`): o Regem decide.
+  return `${regra} O pedido que o cliente JÁ estava montando quando pausamos: siga com as ferramentas do pedido; se ainda der para terminar, a resposta traz até quando (terminaDepoisDoFechamento, no pedido).`;
 }
 
 /** De quando conta o tempo de entrega e o de retirada (a mesma conta do `common/prazo-do-pedido.ts`). */
@@ -608,5 +610,14 @@ export function taxaDoBairro(menu: any, bairro: string, tem: { localizacao?: boo
     })
     .slice(0, 5)
     .map(bairroDaListaDoRobo);
-  return { modo, encontrado: false, parecidos };
+  if (parecidos.length || !bairros.length) return { modo, encontrado: false, parecidos };
+  // Nada parecido na lista: a resposta diz o que fazer. Sem isso, o atendente seguia montando o pedido e a recusa só vinha no endereço (B9).
+  return {
+    modo,
+    encontrado: false,
+    parecidos,
+    bairrosAtendidos: [...new Set(bairros.map((b) => nomeDoBairroLimpo(b.nome)))].slice(0, 80),
+    comoResponder:
+      'Esse nome não está na lista de bairros da loja. Se for ladeira, morro, comunidade, rua ou um lugar conhecido, pergunte uma vez em que bairro fica. Se for mesmo um bairro fora da lista, diga já "Infelizmente nosso delivery não cobre a região" e ofereça retirar na loja ou outro endereço, antes de continuar o pedido.',
+  };
 }

@@ -1085,6 +1085,47 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     ).rejects.toThrow(/fechada no momento/);
   });
 
+  // 02/01/2027: a loja pausou 4 vezes numa noite, e quem estava montando o pedido ouvia "pedidos pausados" no último passo.
+  it('a PAUSA no meio do pedido: quem já montava termina em 10 min, com o aviso; quem começou depois, não', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'Coca lata', quantidade: 1 });
+    const pausar = (haMin: number) =>
+      q(
+        `insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, pausado_em)
+         values (gen_random_uuid(), $1, null, 'cardapio', now() + interval '20 minutes', 'pedidos', now() - make_interval(secs => $2))
+         on conflict do nothing`,
+        [l.t, haMin * 60],
+      );
+    const entrou = (haMin: number) =>
+      q(`update robo_carrinho set itens = jsonb_set(itens, '{0,em}', to_jsonb($2::text)) where tenant_id = $1 and status = 'aberto'`, [
+        l.t,
+        new Date(Date.now() - haMin * 60_000).toISOString(),
+      ]);
+    await pausar(5);
+    // O item entrou depois da pausa: pausados, com o motivo.
+    await entrou(1);
+    expect((await robo.definirEntrega(c, { tipo: 'retirada' })) as any).toMatchObject({ ok: false, motivo: 'fechado', mensagem: expect.stringContaining('Pedidos pausados agora') });
+    // Entrou antes: termina.
+    await entrou(8);
+    const r: any = await robo.definirEntrega(c, { tipo: 'retirada' });
+    expect(r).toMatchObject({ ok: true, aviso: expect.stringMatching(/^A loja pausou os pedidos às \d\d:\d\d, mas este pedido começou antes: dá para terminar até \d\d:\d\d\./) });
+    await robo.definirNome(c, { nome: 'Ana Maria' });
+    const pago: any = await robo.definirPagamento(c, { forma: 'Dinheiro', troco: 'não preciso' });
+    expect(pago.pedido).toMatchObject({ falta: [], podeRegistrar: true, terminaDepoisDoFechamento: expect.stringContaining('A loja pausou os pedidos') });
+    expect(await l.responder('Pode registrar')).toBe(true);
+    // Passou dos 10 minutos entre o resumo e o "pode": o registro confere de novo e recusa.
+    await q(`update pausa_canal set pausado_em = now() - interval '11 minutes' where tenant_id = $1`, [l.t]);
+    await entrou(15);
+    expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: false });
+    expect(await q(`select count(*)::int as n from pedido_externo where tenant_id = $1`, [l.t])).toEqual([{ n: 0 }]);
+    // Dentro do prazo, registra.
+    await q(`update pausa_canal set pausado_em = now() - interval '5 minutes' where tenant_id = $1`, [l.t]);
+    await robo.ver(c);
+    await l.responder('Pode registrar');
+    expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: true });
+  });
+
   // A noite de 25/12/2026: R$ 43,50 perdidos às 00:31. Com o pedido AGENDADO ligado, a condução via "nenhum tipo aberto" e trocava o
   // pedido pronto para registrar pela pergunta do horário de amanhã — a tolerância só valia para o tipo já escolhido, e não nela.
   it('a tolerância do fechamento com o pedido agendado ligado: o pedido segue até registrar, sem perguntar horário', async () => {

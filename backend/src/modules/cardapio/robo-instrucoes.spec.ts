@@ -76,6 +76,14 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f109 (02/01/2027) — a rodada da .f108 (B9): o bairro estava na 1ª mensagem, e a recusa só veio com o trio montado.
+  it('.f109: o bairro dito com o pedido se confere antes de trio, adicional e bebida', () => {
+    expect(VERSAO_INSTRUCOES >= '2027-01-02.f109').toBe(true);
+    const linha = instrucoesDoRobo({ loja: 'Burger da Praça' }, '2').texto.split('\n').find((l) => l.startsWith('- O BAIRRO JÁ DITO COM O PEDIDO'));
+    expect(linha).toContain('consulte taxa_de_entrega com ele nessa MESMA resposta');
+    expect(linha).toContain('diga já e ofereça retirar na loja ou outro endereço');
+  });
+
   // .f104 (30/12/2026) — a rodada da .f103 (C23): "o link abre sem login?" virou "não consigo confirmar" e a equipe chamada à toa.
   it('.f104: o link de acompanhar abre sem login, nos dois fluxos', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-30.f104').toBe(true);

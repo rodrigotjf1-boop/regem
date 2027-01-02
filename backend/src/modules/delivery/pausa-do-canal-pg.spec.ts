@@ -106,6 +106,16 @@ descrever('pausa por canal (Postgres)', () => {
     await expect(cardapio.receberPedido(tokens[0], pedido)).rejects.toThrow(
       `Pedidos pausados agora: estamos com muitos pedidos agora. Voltamos ${p.volta.texto}.`,
     );
+    // 02/01/2027: quem já montava a sacola quando a loja pausou termina em 10 min — passa pela pausa e para no que vem depois (o produto
+    // inventado do teste). Quem começou depois dela, ou com a pausa de mais de 10 min, ouve a mesma recusa.
+    const comSacola = (...itensHaSegundos: number[]) => cardapio.receberPedido(tokens[0], { ...pedido, itensHaSegundos });
+    await expect(comSacola(0)).rejects.toThrow('Pedidos pausados agora'); // entrou agora, depois da pausa
+    await expect(comSacola(300, 0)).rejects.not.toThrow('Pedidos pausados agora');
+    await q(`update pausa_canal set pausado_em = now() - interval '9 minutes' where tenant_id = $1`, [t]);
+    await expect(comSacola(600)).rejects.not.toThrow('Pedidos pausados agora');
+    await expect(comSacola(500)).rejects.toThrow('Pedidos pausados agora');
+    await q(`update pausa_canal set pausado_em = now() - interval '11 minutes' where tenant_id = $1`, [t]);
+    await expect(comSacola(700)).rejects.toThrow('Pedidos pausados agora');
     // O agendado passa pela pausa (como pela loja fechada no horário) — e para no que vem depois.
     await expect(cardapio.receberPedido(tokens[0], { ...pedido, agendamento: '2026-12-01T12:00:00-03:00' })).rejects.toThrow(
       'Esta loja não aceita encomendas.',

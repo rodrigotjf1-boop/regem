@@ -24,6 +24,9 @@ const arquivos = [
   ['dinheiro-do-servidor', join(raiz, '..', '..', '..', '..', '..', 'backend', 'src', 'util', 'dinheiro.ts')],
   ['troco-do-servidor', join(raiz, '..', '..', '..', '..', '..', 'backend', 'src', 'modules', 'cardapio', 'troco-do-checkout.ts')],
   ['etapas', join(raiz, 'etapas.ts')],
+  ['endereco-do-caso', join(raiz, '..', '..', '..', 'lib', 'endereco-do-caso.ts')],
+  ['bairro-em-parte', join(raiz, 'bairro-em-parte.ts')],
+  ['sacola-na-pausa', join(raiz, 'sacola-na-pausa.ts')],
 ];
 for (const [nome, caminho] of arquivos) {
   const js = ts.transpileModule(readFileSync(caminho, 'utf8'), {
@@ -35,6 +38,7 @@ for (const [nome, caminho] of arquivos) {
     .replace("'./troco-do-pedido'", "'./troco-do-pedido.mjs'")
     .replace("'@/lib/valor-digitado'", "'./valor-digitado.mjs'")
     .replace("'../../util/dinheiro'", "'./dinheiro-do-servidor.mjs'")
+    .replace("'@/lib/endereco-do-caso'", "'./endereco-do-caso.mjs'")
     .replace("'@/lib/br'", "'./br.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }
@@ -45,6 +49,8 @@ const doServidor = await import(pathToFileURL(join(tmp, 'endereco-do-servidor.mj
 const bebida = await import(pathToFileURL(join(tmp, 'bebida-so-retirada.mjs')).href);
 const troco = await import(pathToFileURL(join(tmp, 'troco-do-pedido.mjs')).href);
 const trocoServidor = await import(pathToFileURL(join(tmp, 'troco-do-servidor.mjs')).href);
+const emParte = await import(pathToFileURL(join(tmp, 'bairro-em-parte.mjs')).href);
+const sacola = await import(pathToFileURL(join(tmp, 'sacola-na-pausa.mjs')).href);
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -330,6 +336,39 @@ try {
     assert.equal(troco.trocoParaEnviar({ forma: 'pix', troco: '100', semTroco: false, aPagar: 48 }), undefined);
     for (const ruim of [20, -5, 'cem', 999999, NaN, {}]) assert.equal(trocoServidor.trocoDoCheckout(ruim, 48).ok, false, String(ruim));
     for (const nada of [undefined, null, '', 0]) assert.deepEqual(trocoServidor.trocoDoCheckout(nada, 48), { ok: true, troco: undefined });
+  });
+
+  caso('o bairro atendido só em parte: o nome limpo, a marca na lista e a pergunta pronta para a loja', () => {
+    const b = emParte.comNomeCurto({ id: 'b2', nome: 'Vila Exemplo (Parcial Consultar area)', nomeCurto: 'Vila Exemplo', soEmParte: true, taxa: 13 });
+    const inteiro = emParte.comNomeCurto({ id: 'b1', nome: 'Centro', taxa: 7 });
+    assert.equal(b.nome, 'Vila Exemplo');
+    assert.equal(inteiro.nome, 'Centro');
+    assert.equal(emParte.bairroNaLista(b), 'Vila Exemplo (só uma parte)');
+    assert.equal(emParte.bairroNaLista(inteiro), 'Centro');
+    assert.equal(emParte.tituloEmParte(b), 'Entregamos só em parte de Vila Exemplo');
+    // O servidor de antes não manda o nome curto: fica o nome do cadastro, sem quebrar.
+    assert.equal(emParte.comNomeCurto({ id: 'b3', nome: 'Vila (Parcial)', soEmParte: true, taxa: 1 }).nome, 'Vila (Parcial)');
+    const ler = (l) => new URL(l);
+    const comRua = ler(emParte.linkParaConfirmar('(21) 90000-0000', b, ' Rua das Flores ', '45'));
+    assert.equal(comRua.origin + comRua.pathname, 'https://wa.me/5521900000000');
+    assert.equal(comRua.searchParams.get('text'), 'Oi! Vocês entregam neste endereço? Rua das Flores, 45, Vila Exemplo');
+    assert.match(ler(emParte.linkParaConfirmar('21900000000', b, '', undefined)).searchParams.get('text'), /Moro em Vila Exemplo/);
+    for (const sem of ['', null, undefined, 'sem número']) assert.equal(emParte.linkParaConfirmar(sem, b, 'Rua A', '1'), null);
+  });
+
+  caso('a pausa no meio do pedido: a página diz há quantos segundos cada item entrou na sacola', () => {
+    let e = sacola.entradasDepois([], 0, 1, 1_000_000);
+    e = sacola.entradasDepois(e, 1, 1, 1_005_000); // nada mudou
+    e = sacola.entradasDepois(e, 1, 3, 1_060_000);
+    e = sacola.entradasDepois(e, 3, 2, 1_070_000); // tirar não mexe
+    assert.deepEqual(e, [1_000_000, 1_060_000]);
+    assert.deepEqual(sacola.haSegundos(e, 1_120_400), [120, 60]);
+    assert.deepEqual(sacola.haSegundos(e, 0), [0, 0]); // o relógio do aparelho voltou: nunca negativo
+    assert.deepEqual(sacola.entradasDepois(e, 2, 0, 1_200_000), []);
+    let muitas = [];
+    for (let i = 0; i < 150; i++) muitas = sacola.entradasDepois(muitas, i, i + 1, i);
+    assert.equal(muitas.length, sacola.MAXIMO_DE_ENTRADAS);
+    assert.equal(muitas[0], 0);
   });
 
   console.log(`\n${n} grupos de casos: tudo certo.`);

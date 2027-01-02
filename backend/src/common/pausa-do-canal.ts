@@ -3,7 +3,15 @@ import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { dataNoFuso, horaNoFuso, somarDias, FUSO_OPERACAO } from './data';
 import { diaFechadoDoMomento } from './dia-fechado';
-import { aberturaDeAgora, aberturasDoDia, agoraEmSaoPaulo, type Abertura, type DiaEspecialDoHorario } from './horario-da-data';
+import {
+  aberturaDeAgora,
+  aberturasDoDia,
+  agoraEmSaoPaulo,
+  terminaDepoisDoFechamento,
+  TOLERANCIA_DO_FECHAMENTO_MIN,
+  type Abertura,
+  type DiaEspecialDoHorario,
+} from './horario-da-data';
 
 // A PAUSA DOS PEDIDOS POR CANAL (mig 392; pedido do dono de 10/11/2026, protótipo `mockups/regem-pausa.html`).
 //
@@ -947,6 +955,44 @@ export async function pausaVigenteDoCanal(
     }
     throw e;
   }
+}
+
+/**
+ * QUEM JÁ ESTAVA MONTANDO O PEDIDO quando a loja pausou termina até 10 minutos depois (o dono, 02/01/2027: "os clientes que já
+ * tinham iniciado seus pedidos, tudo bem terminarem"). É o prazo e a régua do fechamento pelo horário (`terminaDepoisDoFechamento`):
+ * algum item entrou na hora ANTES da pausa. Quem começa depois dela não entra. Estender a pausa não abre prazo novo.
+ */
+export function prazoDepoisDaPausa(
+  pausa: Pick<PausaVigente, 'pausadoEm'> | null | undefined,
+  agora: Date = new Date(),
+): { pausouEm: Date; ate: Date } | null {
+  const pausouEm = new Date(pausa?.pausadoEm ?? NaN);
+  if (!Number.isFinite(pausouEm.getTime())) return null;
+  const ate = new Date(pausouEm.getTime() + TOLERANCIA_DO_FECHAMENTO_MIN * 60_000);
+  return agora.getTime() < ate.getTime() ? { pausouEm, ate } : null;
+}
+
+/** O pedido termina apesar da pausa? `itensEm`: quando cada item entrou (o carrinho do atendente ou a sacola do cardápio). */
+export function terminaDepoisDaPausa(
+  pausa: Pick<PausaVigente, 'pausadoEm'> | null | undefined,
+  itensEm: readonly (Date | string | null | undefined)[] | null | undefined,
+  agora: Date = new Date(),
+): { pausouEm: Date; ate: Date } | null {
+  const prazo = prazoDepoisDaPausa(pausa, agora);
+  return prazo && terminaDepoisDoFechamento(prazo.pausouEm, itensEm) ? prazo : null;
+}
+
+/**
+ * Quando os itens da SACOLA do cardápio online entraram. A página manda há quantos segundos foi cada um, e não a hora: o relógio do
+ * celular do cliente pode estar errado. Só ela sabe disso, e o que ela diz vale apenas para o prazo da pausa (o pior caso é um pedido a
+ * mais nos 10 minutos). Número torto fica de fora; sem nenhum, a pausa recusa como sempre.
+ */
+export function entradasDaSacola(haSegundos: unknown, agora: Date = new Date()): Date[] {
+  if (!Array.isArray(haSegundos)) return [];
+  return haSegundos
+    .slice(0, 100)
+    .filter((s): s is number => typeof s === 'number' && Number.isFinite(s) && s >= 0 && s <= 86_400)
+    .map((s) => new Date(agora.getTime() - Math.round(s) * 1000));
 }
 
 /**

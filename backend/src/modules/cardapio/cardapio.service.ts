@@ -207,15 +207,18 @@ import {
 } from '../../common/fora-de-venda';
 import { lojaDoCanal, lojasAtivas, pausadosNaLoja, pausasDaLoja } from '../../common/pausa-loja';
 import {
+  entradasDaSacola,
   montarMensagemDaPausa,
   pausaReabertaPelaEquipe,
   pausaVigenteDoCanal,
   rotuloDoMotivo,
+  terminaDepoisDaPausa,
   textoDaRecusa,
   type PausaVigente,
 } from '../../common/pausa-do-canal';
 import { sinalDoServidor, VENDENDO_AGORA_MIN, vereditoDaLoja, type SinalDoCanal, type SituacaoConferida } from './situacao-da-loja';
 import { balcaoAgora, type BalcaoAgora } from './balcao';
+import { bairroSoEmParte, nomeDoBairroLimpo } from './robo-consultas';
 import { atrasoDaCozinha, tempoAgoraDoTipo, type AmostraDaCozinha, type TempoAgora } from './tempo-de-espera';
 import { gravarOrigemPedido, medicaoDeAnuncios } from './origem-pedido';
 import { escolhaNoCheckout, promocoesDaLoja } from './promocoes-cardapio';
@@ -2565,8 +2568,8 @@ export class CardapioService {
   /**
    * O pedido que começou antes do fechamento (D3 da noite de 22/12/2026): com a loja fechada há pouco PELO HORÁRIO e algum
    * item que entrou no pedido antes dela fechar (`itensEm`), o instante em que fechou; senão null. Fechada à mão
-   * (`aberto = false`) não tem tolerância — nem a pausa, que o `receberPedido` e o atendente conferem à parte. A MESMA
-   * regra no atendente e no registro do pedido (V74): `terminaDepoisDoFechamento`.
+   * (`aberto = false`) não tem tolerância; a da pausa se confere à parte (`terminaDepoisDaPausa`). A MESMA regra no
+   * atendente e no registro do pedido (V74): `terminaDepoisDoFechamento`.
    */
   private fechouParaOCarrinho(cfg: any, tipo: string | undefined, itensEm: readonly (Date | string | null | undefined)[] | null | undefined): Date | null {
     if (!cfg || cfg.aberto === false || !Array.isArray(itensEm) || !itensEm.length) return null;
@@ -2574,15 +2577,26 @@ export class CardapioService {
     return terminaDepoisDoFechamento(fechou, itensEm) ? fechou : null;
   }
 
-  /** Para o atendente: a loja fechou há pouco e o pedido dele começou antes? O fechamento e até quando dá para terminar. */
+  /**
+   * Para o atendente: a loja fechou (pelo horário) ou PAUSOU há pouco e o pedido dele começou antes? Quando foi e até quando dá para
+   * terminar. Pausada e fechada pelo horário ao mesmo tempo: as duas têm de tolerar, e vale a que acaba primeiro — como no registro.
+   */
   async terminaDepoisDoFechamento(
     token: string,
     tipo: string,
     itensEm: readonly (Date | string | null | undefined)[],
-  ): Promise<{ fechouEm: Date; ate: Date } | null> {
+  ): Promise<{ fechouEm: Date; ate: Date; pausa?: true } | null> {
     if (!itensEm.length) return null;
-    const fechouEm = this.fechouParaOCarrinho(await this.resolver(token), tipo, itensEm);
-    return fechouEm ? { fechouEm, ate: new Date(fechouEm.getTime() + TOLERANCIA_DO_FECHAMENTO_MIN * 60_000) } : null;
+    const cfg = await this.resolver(token);
+    const pausa = await pausaVigenteDoCanal(this.db, cfg.tenantId, cfg.unidadeId ?? null, 'cardapio');
+    const daPausa = pausa ? terminaDepoisDaPausa(pausa, itensEm) : null;
+    if (pausa && !daPausa) return null;
+    const aberta = this.estaAberta(cfg, tipo);
+    const fechouEm = aberta ? null : this.fechouParaOCarrinho(cfg, tipo, itensEm);
+    if (!aberta && !fechouEm) return null;
+    const doHorario = fechouEm ? { fechouEm, ate: new Date(fechouEm.getTime() + TOLERANCIA_DO_FECHAMENTO_MIN * 60_000) } : null;
+    if (daPausa && (!doHorario || daPausa.ate <= doHorario.ate)) return { fechouEm: daPausa.pausouEm, ate: daPausa.ate, pausa: true };
+    return doHorario;
   }
 
   /**
@@ -3689,10 +3703,13 @@ export class CardapioService {
         bebida: { como: bebidas?.como ?? 'vende', fora: daEmpresa.filter((p) => p.disponivelCardapio !== false && foraDoDigital(p.id)).map((p) => ({ id: p.id, nome: p.nome })) },
       },
       modo: cfg.modo,
+      // O bairro que a loja atende só em parte (ela escreve no nome: "Ramos (Parcial Consultar area)"): a tela mostra o nome sem a marca
+      // e o aviso de confirmar o endereço antes de pagar (o dono, 02/01/2027). O `nome` segue o do cadastro: é ele que vai ao pedido.
       bairros: (await this.listarBairros(cfg.tenantId, cfg.unidadeId)).map((b) => ({
         id: b.id,
         nome: b.nome,
         taxa: Number(b.taxa),
+        ...(bairroSoEmParte(b.nome) ? { soEmParte: true, nomeCurto: nomeDoBairroLimpo(b.nome) } : {}),
       })),
       // Área DESENHADA no mapa (mig 425): só as no ar e só no modo mapa (o checkout acha a área do ponto e diz a taxa, o
       // tempo e o mínimo antes de enviar; o servidor confere de novo). Sem o nome — é da equipe, o cliente vê a taxa.
@@ -6511,6 +6528,8 @@ export class CardapioService {
       premioMostrado?: unknown;
       nadaAPagar?: unknown;
       usarCashback?: boolean; // false = não usar o saldo de cashback
+      // Há quantos segundos cada item entrou na sacola: quem já montava o pedido quando a loja PAUSOU termina (`entradasDaSacola`).
+      itensHaSegundos?: unknown;
       agendamento?: string; // serviços: data/hora
       // Pedido agendado (mig 455, D4): 'agendado' = o pedido comum com hora marcada numa janela de 15 min (o agendamento
       // vem "AAAA-MM-DDTHH:MM" da hora de São Paulo); ausente = encomenda (como antes).
@@ -6550,8 +6569,8 @@ export class CardapioService {
     // `avisoNoResumo`: o robô manda o resumo do registro com a situação e o código de entrega — o aceite na hora não manda
     // o "em produção" nem o código pelo WhatsApp (um aviso só no aceite, regra do dono de 05/12/2026; `OpcoesDoAceite`).
     // `itensEm` (D3 da noite de 22/12/2026): quando cada item entrou no carrinho do atendente — o pedido que começou
-    // antes do fechamento termina até 10 min depois (`fechouParaOCarrinho`). O cardápio online não manda: lá não há como
-    // provar desde quando o cliente monta o pedido, e a regra de sempre vale.
+    // antes do fechamento termina até 10 min depois (`fechouParaOCarrinho`). O cardápio online manda o dele em `itensHaSegundos`,
+    // que vale só para a PAUSA: a loja fechada pelo horário segue a regra de sempre lá.
     // `cienciaNaConversa`: o resumo que o cliente confirmou no WhatsApp levou a frase de ciência.
     interno: { telefoneVerificado?: boolean; avisoNoResumo?: boolean; itensEm?: string[]; cienciaNaConversa?: boolean } = {},
   ) {
@@ -6629,8 +6648,10 @@ export class CardapioService {
     // O cardápio digital pausado no painel (mig 392): o site, o QR da mesa e o atendente (que pede por aqui) — com o
     // motivo e a volta. O pedido agendado passa, como na loja fechada pelo horário.
     if (!dto.agendamento) {
+      // Quem já estava montando quando a loja pausou termina até 10 min depois (`terminaDepoisDaPausa`), no site e no atendente.
       const pausa = await pausaVigenteDoCanal(this.db, cfg.tenantId, cfg.unidadeId ?? null, 'cardapio');
-      if (pausa) throw new BadRequestException(textoDaRecusa(pausa));
+      if (pausa && !terminaDepoisDaPausa(pausa, interno.itensEm ?? entradasDaSacola(dto.itensHaSegundos)))
+        throw new BadRequestException(textoDaRecusa(pausa));
     }
 
     // Encomenda (mig 186): para food/varejo, `agendamento` = pedido para data
