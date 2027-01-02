@@ -30,7 +30,7 @@
   pelo servidor da loja, que passam a recomeçar às 6h; "+ 2x blend (1 em cada)" e a bebida em negrito nas vias; e o comprovante do cancelamento na impressora da via
   do delivery.
   **Só da nuvem, vale no merge:** as mesmas telas no navegador pela internet, e o número do pedido que nasce na nuvem (cardápio online, WhatsApp, iFood e 99), que
-  também passa a recomeçar às 6h.
+  também passa a recomeçar às 6h. Também só da nuvem: o pedido da 99 com adicional pago entra com o preço certo no item (ERR-2207).
   **Depois de atualizar a loja:** conferir em Configurações › Impressoras e cupons a linha nova "Cancelamento do delivery"; ela nasce em "Nas mesmas da via do
   delivery". A linha "Caixa do delivery" segue com o fechamento, o acerto e a lista. Nuvem nova com loja antiga funciona: a rota antiga da busca continua.
 
