@@ -7,6 +7,7 @@ import { localizacaoAtual } from '@/lib/geo';
 import { ondePedirOsDados } from '@/lib/pedir-dados';
 import { CaminhosDosDados } from '@/components/loja/pedir-dados';
 import type { Cardapio } from './use-cardapio';
+import { AVISO_EM_PARTE, bairroNaLista, tituloEmParte } from './bairro-em-parte';
 import { brl, Foto, Ic, NomeDoPrato, type NomeIcone } from './partes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -231,12 +232,12 @@ export function OndeVoceEsta({ c }: { c: Cardapio }) {
               opcao(
                 b.id,
                 'pin',
-                b.nome,
+                bairroNaLista(b),
                 (meta != null && c.total >= meta) || Number(b.taxa) === 0 ? 'Entrega grátis' : `Entrega ${brl(Number(b.taxa))}${meta != null ? ` · grátis acima de ${brl(meta)}` : ''}`,
                 c.chk.tipo === 'entrega' && c.chk.bairroId === b.id,
                 () => {
                   set({ tipo: 'entrega', bairroId: b.id });
-                  c.avisar(`Entrega em ${b.nome}`);
+                  c.avisar(b.soEmParte ? `${tituloEmParte(b)}. ${AVISO_EM_PARTE}` : `Entrega em ${b.nome}`);
                   c.voltar();
                 },
               ),

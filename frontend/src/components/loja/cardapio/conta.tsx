@@ -16,6 +16,7 @@ import { AlbumDaConta, type AlbumDoCliente } from './album-da-conta';
 import { MetaDaConta, type MetaDoCliente } from './meta-da-conta';
 import { dataCivil, rotuloDoCupom } from './cupom-na-tela';
 import { faltaNoEndereco } from './endereco-da-entrega';
+import { bairroNaLista } from './bairro-em-parte';
 import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
 import { emPontos, faltamPontos, itemQuePontua, nomeDoPlano, premioNestePedido, regraDoPonto } from '@/lib/premio-do-plano';
 import { diaDoPrazo, EscolherProdutoDoPremio } from './premio-no-fechamento';
@@ -1249,7 +1250,7 @@ function AbaPerfil({
                   <option value="">Escolha o bairro</option>
                   {c.bairros.map((b: any) => (
                     <option key={b.id} value={b.id}>
-                      {b.nome} · {brl(Number(b.taxa))}
+                      {bairroNaLista(b)} · {brl(Number(b.taxa))}
                     </option>
                   ))}
                 </select>

@@ -92,7 +92,9 @@ describe('consultas do robô — cardápio', () => {
     const semAgendado = resumoDaLoja({ ...MENU, pausa }, 'https://x');
     expect(semAgendado.pausa?.comoResponder).toContain('Não monte pedido até lá.');
     expect(semAgendado.pausa?.comoResponder).not.toContain('AGENDADO');
-    expect(regraDaPausa(false)).toBe('Não monte pedido até lá.');
+    // Quem já estava montando quando a loja pausou segue pelas ferramentas: o Regem diz até quando (02/01/2027).
+    for (const agendado of [true, false]) expect(regraDaPausa(agendado)).toContain('O pedido que o cliente JÁ estava montando quando pausamos: siga com as ferramentas');
+    expect(regraDaPausa(false)).toMatch(/^Não monte pedido até lá\. O pedido que/);
   });
 
   it('D5: localizacaoNoMapa só com coordenadas que servem', () => {
@@ -131,6 +133,16 @@ describe('consultas do robô — cardápio', () => {
     });
     expect((taxaDoBairro(MENU, '') as any).bairros).toHaveLength(3);
     expect(taxaDoBairro({ ...MENU, loja: { ...MENU.loja, areaModo: 'raio' } }, 'centro').modo).toBe('distancia');
+  });
+
+  // B9 da rodada de 02/01/2027: "para entregar na Barra" na 1ª mensagem, e o "não entregamos lá" só depois do pedido inteiro montado.
+  it('taxa: o bairro que não está na lista diz o que fazer antes de continuar o pedido', () => {
+    const r: any = taxaDoBairro(MENU, 'Vila Distante');
+    expect(r).toMatchObject({ modo: 'bairro', encontrado: false, parecidos: [] });
+    expect(r.bairrosAtendidos).toContain('Copacabana');
+    expect(r.comoResponder).toContain('Infelizmente nosso delivery não cobre a região');
+    expect(r.comoResponder).toContain('pergunte uma vez em que bairro fica');
+    expect(taxaDoBairro({ ...MENU, bairros: [] }, 'Vila Distante')).toEqual({ modo: 'bairro', encontrado: false, parecidos: [] });
   });
 });
 

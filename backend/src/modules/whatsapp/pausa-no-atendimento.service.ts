@@ -3,8 +3,9 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { idPausaDoCanal } from '../../common/id-deterministico';
-import { montarMensagemDaPausa, pausaVigenteDoCanal, pedeOAudio } from '../../common/pausa-do-canal';
+import { montarMensagemDaPausa, pausaVigenteDoCanal, pedeOAudio, prazoDepoisDaPausa, terminaDepoisDaPausa, type PausaVigente } from '../../common/pausa-do-canal';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
+import { quandoEntraram } from '../cardapio/robo-pedido';
 import { RoboRespostaService } from './robo-resposta.service';
 import { definirPorteiroDaPausa } from './juntar-mensagens';
 
@@ -20,7 +21,8 @@ const FORA_DA_PAUSA = /^(teste|chat|cm):/;
  * é respondida pelo Regem com a mensagem pronta da pausa — formatada, com o nome, o motivo e a hora de volta — e não vai
  * ao robô. Uma vez por cliente em cada pausa (estender não avisa de novo; pausar de novo, sim). As mensagens seguintes vão
  * ao robô como sempre: ele sabe da pausa pelo `consultar_loja` (o `resumoDaLoja` traz a pausa e a mensagem de ausência
- * vira a da pausa). Quem já tem pedido não a recebe: a mensagem dele é sobre o pedido (`jaTemPedido`).
+ * vira a da pausa). Quem já tem pedido não a recebe: a mensagem dele é sobre o pedido (`jaTemPedido`). Nem quem estava
+ * montando um quando a loja pausou, nos 10 minutos que ele tem para terminar (`estaTerminando`).
  *
  * Por que o Regem manda e não o robô: o robô do n8n escreve curto e sem formatação ("no máximo 3 frases, sem markdown") —
  * a mensagem pedida pelo dono é a formatada, com espaços e emojis. Sai pela MESMA porta das respostas do robô
@@ -64,6 +66,7 @@ export class PausaNoAtendimentoService implements OnModuleInit, OnModuleDestroy 
       const pausa = await pausaVigenteDoCanal(this.db, tenantId, cfg.unidade_id ?? null, 'cardapio', agora);
       if (!pausa?.pausadoEm) return 'segue';
       if (await this.jaTemPedido(tenantId, chave, agora)) return 'segue';
+      if (await this.estaTerminando(tenantId, chave, pausa, agora)) return 'segue';
       // A contagem sobe na MESMA instrução: duas mensagens juntas dão 1 e 2, nunca duas "primeira".
       const [c] = linhas(
         await this.db.execute(sql`
@@ -104,6 +107,21 @@ export class PausaNoAtendimentoService implements OnModuleInit, OnModuleDestroy 
       this.logger.warn(`pausa no atendimento não decidida (${e?.code ?? e?.message ?? e}): a mensagem vai ao robô`);
       return 'segue';
     }
+  }
+
+  /**
+   * QUEM ESTAVA MONTANDO O PEDIDO quando a loja pausou termina (02/01/2027, `terminaDepoisDaPausa`): a resposta dele ("dinheiro", "pode
+   * registrar") vai ao robô, que fecha o pedido, no lugar do "estamos pausados". Passados os 10 minutos, vale a mensagem de sempre.
+   */
+  private async estaTerminando(tenantId: string, chave: string, pausa: PausaVigente, agora: Date): Promise<boolean> {
+    if (!prazoDepoisDaPausa(pausa, agora)) return false;
+    const conversa = /^(ig|fb):/.test(chave) ? chave : chaveTelefone(chave);
+    if (!conversa) return false;
+    const [c] = linhas(
+      await this.db.execute(sql`
+        select itens from robo_carrinho where tenant_id = ${tenantId}::uuid and telefone_chave = ${conversa} and status = 'aberto' limit 1`),
+    );
+    return !!terminaDepoisDaPausa(pausa, quandoEntraram(c?.itens), agora);
   }
 
   /**
