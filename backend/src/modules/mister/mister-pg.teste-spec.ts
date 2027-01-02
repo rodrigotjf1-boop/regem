@@ -82,7 +82,7 @@ import { MisterPropostasService } from './mister-propostas.service';
 import { desligarVinculo } from './mister-desligar';
 import { TEXTOS_DA_PROPOSTA, TEXTOS_DA_SESSAO, TEXTOS_DO_LINK } from './mister-procedimentos';
 import { MODELO_DO_AVISO } from './mister-modelos';
-import { TEXTOS_DAS_TRAVAS, TETO_POR_HORA } from './mister-travas';
+import { TEXTOS_DAS_TRAVAS, TETO_POR_DIA, TETO_POR_HORA, VAGAS_DOS_OUTROS } from './mister-travas';
 import { MisterTravasService } from './mister-travas.service';
 import { MisterFotosParadasService } from './mister-fotos-paradas.service';
 import { AgentesService } from '../agentes/agentes.service';
@@ -6290,6 +6290,8 @@ export function testesDoMisterComPostgres(): void {
         }
       };
       const impressoras = (n: number) => Array.from({ length: n }, (_, i) => incidente('impressora_parada', `srv:1:impressora:${i}`, { evidencia: { impressora: `I${i}` } }));
+      /** Quantas do MESMO assunto saem na hora: o teto menos as vagas dos outros assuntos. */
+      const DO_MESMO_NA_HORA = TETO_POR_HORA - VAGAS_DOS_OUTROS.hora;
       const aoPresidente = () => avisosConfig.salvar(usuario('ana'), { regras: [{ tipo: 'impressora', ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [] }] });
       beforeEach(async () => {
         await zerar();
@@ -6299,7 +6301,7 @@ export function testesDoMisterComPostgres(): void {
       });
       afterAll(zerar);
 
-      it('cem avisos de uma vez e um obrigatório: saem 12, o obrigatório passa, UMA mensagem diz que segurou, e o suporte da DMS fica sabendo', async () => {
+      it('cem avisos iguais de uma vez e um obrigatório: saem 9, o obrigatório passa, UMA mensagem diz que segurou, e o suporte da DMS fica sabendo', async () => {
         const tel = telefone();
         await ligar('ana', tel);
         await janelaAberta('ana');
@@ -6311,31 +6313,61 @@ export function testesDoMisterComPostgres(): void {
         comTravas.incidentes = [...impressoras(99), incidente('servidor_sem_sinal', 'srv:1', { esperando: 2 })];
         await comTravas.volta([A]);
         const textos = numero.enviadas.map((m) => m.texto);
-        expect(textos.filter((t) => t.includes('parada'))).toHaveLength(TETO_POR_HORA);
+        expect(textos.filter((t) => t.includes('parada'))).toHaveLength(DO_MESMO_NA_HORA);
         expect(textos.filter((t) => t === TEXTOS_DAS_TRAVAS.segurei(true))).toHaveLength(1);
         expect(textos.filter((t) => t.includes('servidor sem sinal'))).toHaveLength(1);
-        expect(textos).toHaveLength(TETO_POR_HORA + 2);
+        expect(textos).toHaveLength(DO_MESMO_NA_HORA + 2);
         // Nada se perde: os 99 estão abertos no Regem, e a trilha diz por que o WhatsApp não saiu.
         const impressorasAbertas = (await avisosDe()).filter((a) => a.tipo === 'impressora');
         expect(impressorasAbertas).toHaveLength(99);
-        expect(impressorasAbertas.filter((a) => a.entregas.some((e: any) => e.motivo === 'segurado_pelo_teto' && !e.ok))).toHaveLength(99 - TETO_POR_HORA);
+        expect(impressorasAbertas.filter((a) => a.entregas.some((e: any) => e.motivo === 'segurado_pelo_teto' && !e.ok))).toHaveLength(99 - DO_MESMO_NA_HORA);
         // O diário: cada decisão, com a que avisou.
         const d = await diario('ana');
-        expect(d.filter((x) => x.decisao === 'agora' && !x.obrigatorio)).toHaveLength(TETO_POR_HORA);
-        expect(d.filter((x) => x.barrou === 'teto_hora')).toHaveLength(99 - TETO_POR_HORA);
+        expect(d.filter((x) => x.decisao === 'agora' && !x.obrigatorio)).toHaveLength(DO_MESMO_NA_HORA);
+        expect(d.filter((x) => x.barrou === 'teto_hora')).toHaveLength(99 - DO_MESMO_NA_HORA);
         expect(d.filter((x) => x.avisou)).toHaveLength(1);
         expect(d.filter((x) => x.obrigatorio)).toEqual([expect.objectContaining({ assunto: 'servidor_sem_sinal', fase: 'abriu', decisao: 'agora', barrou: null })]);
         // O suporte da DMS: um aviso só, com as contagens — sem pessoa nem telefone; e ele não vai ao WhatsApp de ninguém.
         const enxurrada = (await avisosDe()).filter((a) => a.tipo === 'enxurrada_de_avisos');
         expect(enxurrada).toHaveLength(1);
-        expect(enxurrada[0]).toMatchObject({ unidade_id: null, situacao: 'aberto', titulo: 'Enxurrada de avisos do Mister: 87 segurados para 1 pessoa', dados: expect.objectContaining({ assuntos: ['impressora'] }) });
+        expect(enxurrada[0]).toMatchObject({ unidade_id: null, situacao: 'aberto', titulo: 'Enxurrada de avisos do Mister: 90 segurados para 1 pessoa', dados: expect.objectContaining({ assuntos: ['impressora'] }) });
         expect(enxurrada[0].entregas).toEqual([expect.objectContaining({ destino: 'dms', ok: true })]);
         expect(JSON.stringify(enxurrada[0])).not.toContain(tel.slice(-8));
         // A outra empresa não é afetada pelo teto desta.
         expect(await travas.pedirVez({ tenantId: B, colaboradorId: pessoa.anaB, origem: 'aviso', assunto: 'impressora' })).toEqual({ pode: true });
       });
 
-      it('a conta é reservada antes do envio: 30 pedidos ao mesmo tempo, 12 passam — nem um a mais', async () => {
+      // ERR-2198: numa noite cheia, os avisos de pedido parado enchiam as 40 sozinhos, e o boleto e o resumo não saíam.
+      it('a noite de um assunto só: o pedido parado para nos 30, e o boleto da madrugada e o resumo do dia ainda saem', async () => {
+        const pedir = (origem: string, assunto: string) => travas.pedirVez({ tenantId: A, colaboradorId: pessoa.ana, origem, assunto } as any);
+        const jaSairam = (n: number, assunto: string, desdeMin: number) =>
+          q(
+            `insert into mister_diario (tenant_id, colaborador_id, em, origem, assunto, decisao)
+             select $1, $2, now() - make_interval(mins => $5 + i * 2), 'aviso', $4, 'agora' from generate_series(1, $3) i`,
+            [A, pessoa.ana, n, assunto, desdeMin],
+          );
+        await jaSairam(5, 'servidor_voltou', 600);
+        await jaSairam(24, 'pedido_parado', 90);
+        expect(await pedir('aviso', 'pedido_parado')).toEqual({ pode: true }); // a 30ª do dia
+        expect(await pedir('aviso', 'pedido_parado')).toEqual({ pode: false, motivo: 'teto_dia' });
+        for (let i = 0; i < 3; i++) expect(await pedir('aviso', 'boleto_vencendo')).toEqual({ pode: true });
+        expect(await pedir('relatorio', 'resumo_dia')).toEqual({ pode: true });
+        // O total continua o de sempre: com 40, nem o assunto novo sai.
+        await jaSairam(TETO_POR_DIA - 34, 'outros', 70);
+        expect(await pedir('relatorio', 'vespera')).toEqual({ pode: false, motivo: 'teto_dia' });
+      });
+
+      it('na mesma hora: o assunto repetido para na 9ª, e três vagas ficam para os outros', async () => {
+        const pedir = (assunto: string) => travas.pedirVez({ tenantId: A, colaboradorId: pessoa.ana, origem: 'aviso', assunto });
+        const r: boolean[] = [];
+        for (let i = 0; i < 11; i++) r.push((await pedir('pedido_parado')).pode);
+        expect(r).toEqual([...Array(9).fill(true), false, false]);
+        expect([await pedir('boleto_vencendo'), await pedir('certidao'), await pedir('impressora'), await pedir('fiado')]).toEqual([
+          { pode: true }, { pode: true }, { pode: true }, { pode: false, motivo: 'teto_hora' },
+        ]);
+      });
+
+      it('a conta é reservada antes do envio: 30 pedidos iguais ao mesmo tempo, 9 passam — nem um a mais', async () => {
         const c = await pool.connect();
         try {
           // Todos chegam juntos na trava da pessoa: ela está presa aqui até os pedidos entrarem na fila.
@@ -6350,8 +6382,8 @@ export function testesDoMisterComPostgres(): void {
           }
           await c.query('commit');
           const r = await Promise.all(pedidos);
-          expect(r.filter((x) => x.pode)).toHaveLength(TETO_POR_HORA);
-          expect(r.filter((x) => !x.pode)).toEqual(Array(30 - TETO_POR_HORA).fill({ pode: false, motivo: 'teto_hora' }));
+          expect(r.filter((x) => x.pode)).toHaveLength(DO_MESMO_NA_HORA);
+          expect(r.filter((x) => !x.pode)).toEqual(Array(30 - DO_MESMO_NA_HORA).fill({ pode: false, motivo: 'teto_hora' }));
         } finally {
           await c.query('rollback').catch(() => {});
           c.release();

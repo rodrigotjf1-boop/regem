@@ -27,6 +27,11 @@
   merge.** Quem pôs item na sacola antes de a loja pausar termina em até 10 minutos, no cardápio online e no WhatsApp. O bairro com "parcial" ou
   "consultar" no nome mostra, antes do pagamento, que a entrega é só em parte dele, com o botão para perguntar à loja. O atendente confere o bairro dito na primeira mensagem antes de montar o pedido (ERR-2199).
 
+- **O aviso que se repete não toma mais a vez do boleto e do resumo, no Mister (ERR-2198; 02/01/2027; sem migration) — depois do `.exe` 1.30.27;
+  SÓ DA NUVEM: vale com o deploy do merge.** Numa noite com muitos pedidos parados, os avisos deles enchiam sozinhos o limite de 40 mensagens
+  por dia, e o boleto que vencia e o resumo do dia ficavam segurados. Agora o assunto que se repete para em 30 no dia e 9 na hora, e as vagas que
+  sobram ficam para os outros. O limite total continua 12 por hora e 40 por dia, e o aviso obrigatório segue fora dele. Nenhuma chave nova.
+
 - **Dez acertos da noite de 01/01 (ERR-2187 a ERR-2197; 02/01/2027; sem migration) — depois do `.exe` 1.30.27; METADE PEDE A LOJA.**
   **Precisa do `.zip` (ou do `.exe`) na loja com servidor:** o pedido que virou Pix e foi pago deixa de aparecer como "cobrar" em Retirada /
   Encomendas; a pausa do cardápio e do iFood feita no PC da loja vale na hora, e não em até 1 minuto; o botão do chat do iFood e da 99 abre a
