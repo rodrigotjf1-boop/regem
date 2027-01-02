@@ -53,6 +53,7 @@ import {
   respostaNaMemoria,
   resumoDoCliente,
   soConfirmouOResumo,
+  linkDasVagasForaDoAssunto,
   linkDeOutroLugar,
   temLinkInventado,
   trocarLinkInventado,
@@ -841,6 +842,14 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       const certo = linkDaVez ?? linkDaLoja;
       this.logger.warn(`a resposta mandava o link ensinado de outro lugar como se fosse o cardápio: ${certo ? 'foi trocado pelo do cardápio' : 'ficou (sem o link do cardápio agora)'}`);
       if (certo) semEco = semEco.split(deOutroLugar).join(certo);
+    }
+    // A página de vagas mandada a quem pediu o cardápio (ERR-2189): vai o link do cliente no lugar. Sem ele, o endereço errado sai.
+    const dasVagas = falha ? null : linkDasVagasForaDoAssunto(semEco, [perguntaDaVez, escolhida, vezes[vezes.length - 1]?.pergunta, vezes[vezes.length - 1]?.resposta]);
+    if (dasVagas) {
+      await buscarOLinkDoCliente();
+      const certo = linkDaVez ?? linkDaLoja;
+      this.logger.warn(`a resposta mandava a página de vagas fora do assunto: ${certo ? 'foi trocada pelo link do cardápio' : 'saiu'}`);
+      semEco = semEco.split(dasVagas).join(certo ?? '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     }
     // O link do nosso site que ninguém devolveu: vai o do cliente (buscado agora, se preciso) no lugar.
     if (!falha && temLinkInventado(semEco, linksDoRegem)) {

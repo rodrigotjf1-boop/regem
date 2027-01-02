@@ -62,6 +62,22 @@ describe('busca do robô — ficha, descrição, adicionais, combos e link', () 
     expect(nomes(r.levam)).not.toContain('Batata com bacon');
   });
 
+  it('ERR-2195: a palavra que só está na descrição ("artesanal") acha o produto com ficha; o ingrediente segue pela ficha, e o "sem X" nunca vira "leva"', () => {
+    const menu = {
+      ...MENU,
+      produtos: MENU.produtos.map((p) =>
+        p.id === 'smash' ? { ...p, descricao: 'Hambúrguer artesanal com molho especial, sem glúten' } : p.id === 'veggie' ? { ...p, descricao: 'Antes vinha com bacon. Não leva cebola' } : p,
+      ),
+    };
+    for (const q of ['hambúrguer artesanal', 'artesanal', 'vocês têm lanche artesanal?']) {
+      const r: any = procurarNoCardapio(menu, q, DADOS);
+      expect([q, nomes(r.levam), r.levam[0]?.porque, r.naoAchei]).toEqual([q, ['Smash da Casa'], 'descricao', undefined]);
+    }
+    // "bacon" está na ficha de outros: a descrição velha do Veggie continua sem valer.
+    expect(nomes((procurarNoCardapio(menu, 'bacon', DADOS) as any).levam)).not.toContain('Burger Veggie');
+    for (const q of ['glúten', 'cebola']) expect([q, (procurarNoCardapio(menu, q, DADOS) as any).naoAchei?.length]).toEqual([q, 1]);
+  });
+
   it('onde o bacon entra como ADICIONAL, com o preço (que muda de lanche para lanche); esgotado fica de fora', () => {
     const r: any = procurarNoCardapio(MENU, 'tem hambúrguer com bacon?', DADOS);
     const bacon = r.podeAdicionar.find((a: any) => a.adicional === 'Bacon');

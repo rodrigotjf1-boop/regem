@@ -152,7 +152,7 @@ O **conteúdo** de cada etapa (itens, endereço, pagamento…) é um componente 
 | **Sacola** | itens (foto, nome, complementos em linha pequena, total da linha, quantidade/lixeira), "Adicionar mais itens", barra de frete grátis (se o template usa), peça também, cupom (se o template põe aqui), subtotal | há itens (e subtotal ≥ `pedidoMinimo`, **se o dono aprovar barrar**: hoje o mínimo é só informativo — 05 §3, item 1) |
 | **Entrega** | Entrega/Retirada/Consumir no local (conforme `tipos` e `abertoPorTipo`), endereço (salvo ou novo), quando (agora/agendar, encomenda, recorrência) | endereço completo para entrega; horário escolhido se agendar |
 | **Dados** | nome, WhatsApp, telefone 2 (opcional), **caixinha de promoções pelo WhatsApp** (05 §2.2), CNPJ (indústria), profissional (serviços) | nome e telefone com DDD válidos (a caixinha nunca bloqueia) |
-| **Pagamento** | forma (online primeiro: Pix, cartão online; depois na entrega: dinheiro, maquininha + bandeira, VR), "em até Nx" (`parcelasMax`), troco, CPF/CNPJ na nota (só se `emiteNota`), prêmio, cashback, cupom (se o template põe aqui), resumo completo, o ponto deste pedido, **aviso de origem do anúncio** logo acima do botão (05 §2.3) | forma escolhida; documento válido se marcou nota; sem `taxaPendente` |
+| **Pagamento** | forma (online primeiro: Pix, cartão online; depois na entrega: dinheiro, maquininha + bandeira, VR), "em até Nx" (`parcelasMax`), troco (em dinheiro, o cliente diz para quanto ou toca em "Não preciso de troco"), CPF/CNPJ na nota (só se `emiteNota`), prêmio, cashback, cupom (se o template põe aqui), resumo completo, o ponto deste pedido, **aviso de origem do anúncio** logo acima do botão (05 §2.3) | forma escolhida; troco respondido se for dinheiro; documento válido se marcou nota; sem `taxaPendente` |
 
 ### 5.2 Etapas ativas
 
@@ -240,7 +240,7 @@ Na tela de pedido enviado (e em `/c/[token]/pedido/[id]`):
 | `InfoLoja` | endereço, horários, formas de pagamento e contatos da loja (05 §2.6) |
 | `ErroEnvio` | mensagem de erro do envio acima do botão final, `role="alert"` |
 | `DadosCliente` | nome, WhatsApp, telefone 2, CNPJ/profissional conforme ramo |
-| `FormasPagamento` | grupos "Pague agora" / "Pague na entrega"; selo "Mais rápido" no Pix quando o template pede; bandeiras; troco |
+| `FormasPagamento` | grupos "Pague agora" / "Pague na entrega"; selo "Mais rápido" no Pix quando o template pede; bandeiras; troco, com "Não preciso de troco" |
 | `NotaFiscal` | caixa "CPF/CNPJ na nota" só com `emiteNota` |
 | `Resgates` | prêmio de fidelidade e cashback (como hoje) |
 | `Resumo` | subtotal, entrega ("a calcular" / "Grátis" / valor), descontos, total |

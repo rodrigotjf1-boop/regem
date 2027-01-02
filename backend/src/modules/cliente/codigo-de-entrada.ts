@@ -32,13 +32,31 @@ export const CODIGO_NA_CONVERSA = 'Código para entrar em "Minha conta" mandado 
 
 export const MUITOS_CODIGOS = 'Você já pediu vários códigos. Espere 15 minutos e peça de novo.';
 
-/** A mensagem do código. O nome da loja é o que o presidente escreveu: sem quebra de linha nem asterisco, que mudariam a mensagem. */
-export function textoDoCodigoDeEntrada(codigo: string, loja: string | null | undefined): string {
+/** O código não achado para o telefone digitado: venceu, já foi usado, ou foi mandado a OUTRO telefone (ERR-2188). A mesma frase nos
+ *  três casos: dizer qual contaria a quem tenta se aquele telefone pediu código. */
+export const CODIGO_NAO_VALE = 'O código venceu ou é de outro telefone. Confira o telefone digitado ou peça um código novo.';
+
+/** "(21) 98765-4321", ou nulo quando não tem a cara de um número do Brasil. */
+function telefoneEscrito(telefone: string | null | undefined): string | null {
+  const c = chaveTelefone(telefone) ?? '';
+  return /^[1-9][0-9](9\d{8}|[2-5]\d{7})$/.test(c) ? `(${c.slice(0, 2)}) ${c.slice(2, -4)}-${c.slice(-4)}` : null;
+}
+
+/**
+ * A mensagem do código. O nome da loja é o que o presidente escreveu: sem quebra de linha nem asterisco, que mudariam a mensagem.
+ * `telefone`: o que recebe o código, e o único para o qual ele vale. Na noite de 01/01, quem digitou um número na página e escreveu de
+ * outro WhatsApp recebia um código que a página recusava como "expirado" (ERR-2188): a mensagem agora diz o telefone.
+ */
+export function textoDoCodigoDeEntrada(codigo: string, loja: string | null | undefined, telefone?: string | null): string {
   const nome = String(loja ?? '').replace(/[\s*]+/g, ' ').trim();
+  const tel = telefoneEscrito(telefone);
   return [
     `Seu código para entrar em *Minha conta*, no cardápio${nome ? ` ${nome}` : ' da loja'}:`,
     `*${codigo}*`,
-    `Ele vale por ${CODIGO_MINUTOS} minutos. Volte à página do cardápio e digite o código lá. Não passe este número para ninguém, nem para a loja.`,
+    tel
+      ? `Ele vale por ${CODIGO_MINUTOS} minutos e só para o telefone *${tel}*. Volte à página do cardápio, confira se o telefone digitado é esse e digite o código lá.`
+      : `Ele vale por ${CODIGO_MINUTOS} minutos. Volte à página do cardápio e digite o código lá.`,
+    'Não passe este código para ninguém, nem para a loja.',
   ].join('\n\n');
 }
 

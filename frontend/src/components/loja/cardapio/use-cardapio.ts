@@ -36,6 +36,7 @@ import { soParaRetirar as itensSoParaRetirar } from './bebida-so-retirada';
 import { formasComARecusa, recusaDaRetirada, recusaQueVale, type RetiradaRecusada } from './retirada-recusada';
 import { templateDe, type TemplateChave } from './tipos-template';
 import { useInteresseDoCardapio } from './interesse-do-cardapio';
+import { trocoParaEnviar } from './troco-do-pedido';
 import { chaveDaConferencia, codigoDoCupom, conferirNoEnvio, cupomNoEnvio, guardadoNoCampo, type CupomConferido } from './cupom-na-tela';
 import { ehObrigatorio, juntarNaSacola, linhaDaSacola, marcadasDeFabrica } from './escolhas-do-produto';
 import { avisoDeNovo, cartaoDeNovo, linhasProntas, montarDeNovo, nadaParaRepetir, pedeEscolha, type ItemDeNovo } from './pedir-de-novo';
@@ -67,6 +68,8 @@ const CHK_INICIAL = {
   telefone2: '',
   forma: '',
   troco: '',
+  /** Tocou em "Não preciso de troco" (`troco-do-pedido.ts`). */
+  semTroco: false,
   cupom: '',
   profissional: '',
   cnpj: '',
@@ -80,6 +83,9 @@ const CHK_INICIAL = {
   bairroDito: '',
   pontoPelaRua: false,
 };
+
+/** O pedido expresso abre com tudo preenchido; o troco ele responde na própria revisão. */
+const soFaltaOTroco = (f: Falta) => !f || f.campo === 'troco';
 
 /** Camadas abertas sobre a vitrine, em pilha (o "voltar" do aparelho fecha a de cima). */
 export type Camada = 'produto' | 'busca' | 'info' | 'conta' | 'local' | 'regras' | `etapa:${Etapa}`;
@@ -1101,6 +1107,9 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
   }
 
   // ───────────────────────── checkout em etapas ─────────────────────────
+  // Com o frete a calcular ou com sinal (a encomenda paga uma parte antes), o que ele paga na porta ainda não é o total.
+  const aPagarNaPorta = taxaPendente || (encAtiva && agendar && !!enc?.sinal) ? null : totalFinal;
+  const trocoDoPedido = { forma: chk.forma, troco: chk.troco, semTroco: chk.semTroco, aPagar: aPagarNaPorta };
   // A bebida alcoólica que só sai para retirar (AP-12): a tela diz antes; o servidor confere de novo no envio.
   const soParaRetirar = mesaDireta || isServico ? [] : itensSoParaRetirar(cart, produtos);
   const estadoFalta: EstadoFalta = {
@@ -1127,6 +1136,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     pagamentos: pagamentosDoPedido,
     formasCartao: loja?.formasCartao ?? [],
     nadaAPagar,
+    aPagarNaPorta,
   };
   // Pedido expresso (Regem Fluxo): cliente reconhecido, com o último pedido, e nada faltando.
   const ultimoDoPerfil = (perfil?.historico ?? [])[0] ?? null;
@@ -1135,7 +1145,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
   const nasEtapasNormais = pilha.some((x) => x === 'etapa:entrega' || x === 'etapa:dados' || x === 'etapa:pagamento');
   const podeExpresso =
     template === 'fluxo' && !mesaDireta && !isServico && !isIndustria && temCliente && !!ultimoDoPerfil && !expressoOff && !nasEtapasNormais &&
-    (pilha.includes('etapa:revisar') || !faltaDaEtapa('revisar', estadoFalta));
+    (pilha.includes('etapa:revisar') || soFaltaOTroco(faltaDaEtapa('revisar', estadoFalta)));
   const etapas = etapasAtivas({ template, mesaDireta, isServico, isIndustria, expresso: podeExpresso });
   const falta = (e: Etapa): Falta => faltaDaEtapa(e, estadoFalta);
 
@@ -1253,7 +1263,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
         bairro: entrega && precisaPonto && String(chk.bairroDito ?? '').trim() ? String(chk.bairroDito).trim().slice(0, 80) : undefined,
         formaPagamento: nadaAPagar ? undefined : chk.forma || undefined,
         bandeira: !nadaAPagar && chk.forma === 'cartao' ? chk.bandeira || undefined : undefined,
-        trocoPara: !nadaAPagar && chk.forma === 'entrega' && chk.troco ? Number(String(chk.troco).replace(',', '.')) : undefined,
+        trocoPara: nadaAPagar ? undefined : trocoParaEnviar(trocoDoPedido),
         cupom: cupomEnvio,
         resgateId: premioDesc > 0 ? premio?.id : undefined,
         // O que a tela mostrou: o prêmio que caiu nesse meio-tempo, ou a conta que não fecha em zero, volta como 409 antes de gravar.
@@ -1324,8 +1334,8 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
       // O que a tela de confirmação precisa e o servidor não devolve (não se mistura ao status).
       const resumo = { tipo: isServico ? 'retirada' : chk.tipo, tempoMin: entrega ? loja?.tempoEntregaMin : loja?.tempoRetiradaMin, enviadoEm: Date.now(), totalPrevisto: totalFinal };
       setCart([]);
-      // A observação e o cupom eram DESTE pedido — o próximo começa sem eles (o cupom guardado não volta sozinho no outro).
-      setChk((s: any) => ({ ...s, observacao: '', cupom: '' }));
+      // A observação, o cupom e o troco eram DESTE pedido — o próximo começa sem eles (o cupom guardado não volta sozinho no outro).
+      setChk((s: any) => ({ ...s, observacao: '', cupom: '', troco: '', semTroco: false }));
       setCupomGuardado('');
       setCupomOk(null);
       conferenciaDoCupom.current++;

@@ -41,7 +41,7 @@ import { assinarSync, seqDoEnvioRapido } from './sync-sig';
  * o cardápio online seguia com a da nuvem até o ciclo do daemon. Agora cada coluna de versão sai do banco como TEXTO com o
  * microssegundo, em UTC (`versaoIntegralSql`, o mesmo do sync-daemon), na MESMA consulta do conteúdo — nunca relida depois.
  */
-type TabelaDoEnvioRapido = 'produto' | 'produto_pausa_estoque' | 'pedido_externo';
+type TabelaDoEnvioRapido = 'produto' | 'produto_pausa_estoque' | 'pedido_externo' | 'pausa_canal';
 
 /** As colunas de versão que sobem com o microssegundo (as mesmas do sync-daemon, `COLUNAS_DE_VERSAO_DO_ENVIO`). */
 export const COLUNAS_DE_VERSAO_DO_ENVIO = ['updated_at', 'atualizado_em', 'created_at', 'criado_em'];
@@ -202,6 +202,13 @@ export class EdgeFlashSyncService {
   async flashPausas(ids: string[]): Promise<void> {
     if (!this.ligado || !ids?.length) return;
     void this.enviarAgora('produto_pausa_estoque', ids, 'pausa(s) por loja → cardápio online');
+  }
+
+  // Push IMEDIATO da PAUSA DE CANAL (mig 392): o cardápio online e o iFood leem a pausa na nuvem. Pelo ciclo, o "Pausar" do PC da
+  // loja levava até 1 minuto para valer lá, e pedido novo entrava nesse meio-tempo (ERR-2197). Reabrir e estender vão junto.
+  async flashPausasDeCanal(ids: string[]): Promise<void> {
+    if (!this.ligado || !ids?.length) return;
+    void this.enviarAgora('pausa_canal', ids, 'pausa(s) de canal → nuvem');
   }
 
   // Push IMEDIATO de pedidos (por id) para a nuvem — usado nas mudanças de STATUS

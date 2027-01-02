@@ -19,6 +19,7 @@ import { esperaDoMinimo, guardadoNoCampo, rotuloDoCupom, textoDaEspera } from '.
 import { textoSoParaRetirar, TITULO_SO_PARA_RETIRAR } from './bebida-so-retirada';
 import { textoDaRecusa, TITULO_DA_RECUSA } from './retirada-recusada';
 import { TextoDoAviso } from './escolhas-da-entrada';
+import { pagaEmDinheiro } from './troco-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1166,7 +1167,7 @@ function FormasPagamento({ c }: { c: Cardapio }) {
   const opcao = (pg: string) => {
     const i = formaInfo(pg, onde, c.loja?.parcelasMax);
     return (
-      <button key={pg} type="button" className="c-opt" aria-pressed={c.chk.forma === pg} onClick={() => set({ forma: pg, bandeira: '' })}>
+      <button key={pg} type="button" className="c-opt" aria-pressed={c.chk.forma === pg} onClick={() => set({ forma: pg, bandeira: '', ...(c.chk.forma === pg ? {} : { troco: '', semTroco: false }) })}>
         <span className="ico">{i.sigla ?? <Ic n={i.icone as NomeIcone} s={18} />}</span>
         <span>
           <b>
@@ -1201,15 +1202,34 @@ function FormasPagamento({ c }: { c: Cardapio }) {
           </div>
         </div>
       )}
-      {c.chk.forma === 'entrega' && (
-        <div className="c-f">
-          <label htmlFor="lp-troco">
-            Troco para quanto? <em>(opcional)</em>
-          </label>
-          <input id="lp-troco" className="c-in" value={c.chk.troco ?? ''} onChange={(e) => set({ troco: e.target.value })} inputMode="decimal" placeholder="Ex.: 100" />
-        </div>
-      )}
+      <CampoTroco c={c} />
       {cpfNaNota}
+    </div>
+  );
+}
+
+/** Em dinheiro: a nota do troco ou "Não preciso de troco" — uma das duas, antes de seguir (pedido do dono, 02/01/2027). */
+function CampoTroco({ c }: { c: Cardapio }) {
+  if (c.nadaAPagar || !pagaEmDinheiro(c.chk.forma)) return null;
+  const set = (patch: any) => c.setChk((s: any) => ({ ...s, ...patch }));
+  const sem = c.chk.semTroco === true;
+  return (
+    <div className="c-f" data-campo="troco">
+      <label htmlFor="lp-troco">{c.chk.forma === 'entrega' ? 'Se for em dinheiro, troco para quanto?' : 'Troco para quanto?'}</label>
+      <input
+        id="lp-troco"
+        className="c-in"
+        value={c.chk.troco ?? ''}
+        onChange={(e) => set({ troco: e.target.value, semTroco: false })}
+        inputMode="decimal"
+        autoComplete="off"
+        placeholder="Ex.: 100"
+      />
+      <div className="m-chips">
+        <button type="button" aria-pressed={sem} onClick={() => set({ semTroco: !sem, troco: '' })}>
+          Não preciso de troco
+        </button>
+      </div>
     </div>
   );
 }
@@ -1459,6 +1479,7 @@ function EtapaRevisar({ c }: { c: Cardapio }) {
             </button>
           </div>
         )}
+        <CampoTroco c={c} />
         <div className="c-card" data-campo="nome">
           <Ic n="user" />
           <div data-campo="telefone">

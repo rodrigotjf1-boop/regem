@@ -18,6 +18,7 @@ import { ClubeAlbumService } from '../clube/clube-album.service';
 import { ClubeMetaService } from '../clube/clube-meta.service';
 import { createHmac, randomBytes } from 'crypto';
 import {
+  CODIGO_NAO_VALE,
   CODIGO_TENTATIVAS,
   CODIGOS_JANELA_MS,
   CODIGOS_POR_TELEFONE,
@@ -1182,7 +1183,7 @@ export class ClienteService {
         .limit(1);
       if (linha && linha.expiraEm >= new Date() && linha.tentativas >= CODIGO_TENTATIVAS)
         throw new BadRequestException('Muitas tentativas. Peça um novo código.');
-      throw new BadRequestException('Código expirado. Peça um novo.');
+      throw new BadRequestException(CODIGO_NAO_VALE);
     }
     // Compara HASH com HASH (o banco não tem o código em claro).
     const informado = resumoDoCodigo(String(dto.codigo ?? ''));
@@ -1198,7 +1199,7 @@ export class ClienteService {
     // índice único por telefone). O que falhar no meio devolve o código.
     const c = await this.db.transaction(async (tx) => {
       const gasto = await tx.delete(clienteOtp).where(eq(clienteOtp.id, otp.id)).returning({ id: clienteOtp.id });
-      if (!gasto.length) throw new BadRequestException('Código expirado. Peça um novo.');
+      if (!gasto.length) throw new BadRequestException(CODIGO_NAO_VALE);
       if (!existente) {
         const [novo] = await tx
           .insert(cliente)

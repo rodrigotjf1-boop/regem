@@ -30,7 +30,7 @@ import { fimDaResposta } from './resposta-em-andamento';
 import { botoesJaEnviados } from './botoes-repetidos';
 import { pararDigitando, renovarDigitando, renovarNaEvolution } from './digitando-renovado';
 import { soLinksDaLojaOuEnsinados } from '../cardapio/conhecimento-do-atendente';
-import { linkDoCardapioDaLoja, separarLinkDoCardapio } from './links-do-robo';
+import { linkDoCardapioDaLoja, PAGINA_DE_VAGAS, separarLinkDoCardapio } from './links-do-robo';
 import {
   escolherProduto,
   fotoServe,
@@ -418,9 +418,11 @@ export class RoboRespostaService {
         // mas o botão diz o que ela é e nunca vira o link de um produto.
         const deAcompanhar = /^https:\/\/[^/]+\/r\/[^/?#\s]+$/i.test(comLink.url);
         let { corpo, url } = comLink;
-        let rotulo = deAcompanhar ? 'Acompanhar pedido' : deProduto ? 'Ver no cardápio' : 'Ver cardápio';
+        // A página de VAGAS (`/v/…`, ERR-2189): também é do mesmo site, e saía com o botão "Ver cardápio".
+        const dasVagas = PAGINA_DE_VAGAS.test(comLink.url);
+        let rotulo = deAcompanhar ? 'Acompanhar pedido' : dasVagas ? 'Ver as vagas' : deProduto ? 'Ver no cardápio' : 'Ver cardápio';
         let foto: string | null = null;
-        const c = deAcompanhar
+        const c = deAcompanhar || dasVagas
           ? null
           : await this.produtoConferido(loja.tenantId, cfg.token as string, para, comLink, deProduto).catch((e: any) => {
               this.logger.warn(`produto do link não conferido (vai o link da IA, sem foto): ${e?.message ?? e}`);

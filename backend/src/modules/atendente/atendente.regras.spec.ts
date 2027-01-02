@@ -23,6 +23,7 @@ import {
   perguntaDoAudio,
   perguntaDoTexto,
   MENSAGEM_NAO_SUPORTADA,
+  linkDasVagasForaDoAssunto,
   linkDeOutroLugar,
   linkDoSiteCitado,
   porOLinkAnunciado,
@@ -359,6 +360,23 @@ describe('o link anunciado sem o endereço (A9 da 9ª rodada, ERR-1252)', () => 
     expect(linkDeOutroLugar(`Estamos na Rua das Flores, 10. Veja no mapa:\n${MAPA}`, [MAPA], ['onde fica?'])).toBeNull();
     expect(linkDeOutroLugar(`Segue o link do cardápio:\n${LINK}`, [ANTIGO], ['quero pedir'])).toBeNull();
     expect(linkDeOutroLugar(ia, [], ['quero pedir'])).toBeNull();
+  });
+
+  // A noite de 01/01/2027 (ERR-2189): "Cardápio" recebeu "aqui está o nosso cardápio" com a página de vagas.
+  it('a página de vagas mandada como o cardápio, ou sem ninguém falar de vaga, é apontada; para quem procura emprego, fica', () => {
+    const VAGAS = 'https://app.dmsregem.com/v/burger-da-praca';
+    const ia = `Oi, Ana! 😊 Aqui está o nosso cardápio, com fotos e preços:\n\n${VAGAS}\n\nQualquer dúvida, me chama.`;
+    expect(linkDasVagasForaDoAssunto(ia, ['Cardápio', null])).toBe(VAGAS);
+    expect(linkDasVagasForaDoAssunto(`Segue o cardápio 👇 ${VAGAS}.`, ['quero trabalhar aí', 'e me manda o cardápio'])).toBe(VAGAS);
+    expect(linkDasVagasForaDoAssunto(`Monte o pedido por aqui: ${VAGAS}`, ['boa noite'])).toBe(VAGAS);
+    expect(linkDasVagasForaDoAssunto(`Aqui está:\n${VAGAS}`, ['cadê o link?', `Segue: ${VAGAS}`])).toBe(VAGAS);
+    // O assunto é vaga: na resposta, na pergunta ou na vez anterior.
+    expect(linkDasVagasForaDoAssunto(`Estamos com vagas abertas! Preencha a ficha aqui: ${VAGAS}`, ['oi'])).toBeNull();
+    expect(linkDasVagasForaDoAssunto(`É por aqui:\n${VAGAS}`, ['onde deixo meu currículo?'])).toBeNull();
+    expect(linkDasVagasForaDoAssunto(`Aqui está:\n${VAGAS}`, ['manda o link', 'vocês estão contratando?'])).toBeNull();
+    // O link do cardápio, o de acompanhar e o de outro site não são tocados.
+    for (const l of [LINK, 'https://app.dmsregem.com/r/abc123', 'https://outrosite.com.br/v/abc'])
+      expect([l, linkDasVagasForaDoAssunto(`Aqui está o nosso cardápio:\n${l}`, ['Cardápio'])]).toEqual([l, null]);
   });
 
   it('fica como veio: o link já está no texto, nada anuncia um link, o link é o que já foi, ou não há link buscado nesta resposta', () => {

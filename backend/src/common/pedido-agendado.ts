@@ -5,7 +5,10 @@
 //     pela `retirada_tipo = 'agendado'` (a encomenda usa 'encomenda'); a encomenda não muda para quem já usa.
 // G2: o cliente escolhe o DIA e a lista das janelas de 15 min ("19:30" = chega entre 19:30 e 19:45).
 // G3: entra em preparo o tempo de entrega (ou de retirada) da loja antes do horário — o mesmo número do "O quanto antes".
-// G7: a pausa segura só pedido novo — as janelas cujo preparo começaria durante a pausa deixam de ser oferecidas.
+// G7: a pausa segura só pedido novo — o agendado já confirmado continua. Desde 02/01/2027 (ERR-2192), com a loja pausada o pedido NOVO
+//     não se agenda para o atendimento em que a pausa cai, só para o seguinte: a hora da volta é uma previsão (a regra do dono de
+//     02/12/2026, que o atendente já seguia). Antes, só saíam as janelas de dentro da pausa: na noite de 01/01, quatro pedidos entraram
+//     pelo "Agendar" para meia hora depois da volta, e a cozinha, que era quem precisava da pausa, recebeu os quatro na hora.
 // G9: o limite por janela conta só os pedidos agendados daquela janela.
 // G10: valores de fábrica — antecedência de 45 min, hoje e amanhã, 4 pedidos por janela, janela fixa de 15 min.
 //
@@ -23,6 +26,8 @@ import { aberturasDoDia, especialDaData, type DiaEspecialDoHorario } from './hor
 
 const OFFSET_SP = '-03:00';
 const MIN = 60_000;
+/** Com a loja pausada, o pedido novo só se agenda no atendimento seguinte; na que não fecha, a partir de 12 h depois da volta. */
+const LONGE_DA_PAUSA = 12 * 60 * MIN;
 
 export type HorarioDoDia = { dia?: number | string; ativo?: boolean; abre?: string; fecha?: string };
 export type AjustesDoAgendado = { ativo: boolean; antecedenciaMin: number; dias: number; limite: number | null };
@@ -114,7 +119,8 @@ export type Janela = {
  *  • dentro de um trecho em que a loja atende: o preparo começa no trecho (horário − tempo de preparo ≥ início) e a
  *    janela termina até o fim dele;
  *  • com a antecedência mínima a partir de agora (e nunca com o preparo já devendo ter começado);
- *  • fora da pausa: o preparo não começa antes do fim dela;
+ *  • fora da pausa: o pedido novo, só no atendimento seguinte ao da pausa; o que já estava marcado (`jaMarcado`, mudar o horário),
+ *    com o preparo depois do fim dela;
  *  • a janela cheia vem `esgotada` (aparece riscada, não se escolhe).
  * `ocupacao` = quantos pedidos agendados já há em cada janela (pelo `valor`).
  *
@@ -149,6 +155,8 @@ export function janelasDoDia(p: {
   limite: number | null;
   ocupacao?: Map<string, number>;
   pausaAte?: Date | null;
+  /** O pedido já estava agendado e só muda de horário: a pausa não o prende no dia (G7). */
+  jaMarcado?: boolean;
   /** Os dias especiais da loja, já do tipo do pedido (H1): o dia fechado não oferece janela. */
   especiais?: readonly DiaEspecialDoHorario[] | null;
 }): Janela[] {
@@ -159,7 +167,11 @@ export function janelasDoDia(p: {
   const out: Janela[] = [];
   for (const t of trechosContinuos(p.horarios, p.dia, p.especiais)) {
     let ini = Math.max(t.inicio.getTime() + preparo, minimo);
-    if (p.pausaAte) ini = Math.max(ini, p.pausaAte.getTime() + preparo);
+    if (p.pausaAte) {
+      // O atendimento em que a pausa cai. A loja que não fecha tem um só, sem fim: ali, só depois de `LONGE_DA_PAUSA`.
+      const nestaPausa = !p.jaMarcado && t.inicio.getTime() < p.pausaAte.getTime();
+      ini = Math.max(ini, p.pausaAte.getTime() + (nestaPausa ? LONGE_DA_PAUSA : 0) + preparo);
+    }
     ini = Math.ceil(ini / passo) * passo; // na grade de 15 min (São Paulo tem deslocamento de horas inteiras)
     for (let x = ini; x + passo <= t.fim.getTime(); x += passo) {
       const sp = emSaoPaulo(new Date(x));
@@ -204,6 +216,8 @@ export function conferirHorario(p: {
   preparoMin: number;
   ocupacao?: Map<string, number>;
   pausaAte?: Date | null;
+  /** O pedido já estava agendado e só muda de horário (G7). */
+  jaMarcado?: boolean;
   especiais?: readonly DiaEspecialDoHorario[] | null;
 }): ConferenciaDoHorario {
   const nao = (motivo: Extract<ConferenciaDoHorario, { ok: false }>['motivo'], mensagem: string, sugestoes: Janela[] = []) =>
@@ -224,6 +238,7 @@ export function conferirHorario(p: {
     limite: p.ajustes.limite,
     ocupacao: p.ocupacao,
     pausaAte: p.pausaAte,
+    jaMarcado: p.jaMarcado,
     especiais: p.especiais,
   });
   // O dia especial fechado (H1): a recusa diz o porquê — "No dia 25/12 (Natal) a loja está fechada."
@@ -231,6 +246,8 @@ export function conferirHorario(p: {
   if (!janelas.length && especial?.funcionamento === 'fechada')
     return nao('fora', `No dia ${dia.slice(8, 10)}/${dia.slice(5, 7)} (${especial.nome}) a loja está fechada. Escolha outro dia.`);
   const j = janelas.find((x) => x.valor === valor);
+  if (!j && !janelas.length && p.pausaAte && !p.jaMarcado)
+    return nao('fora', 'Os pedidos estão pausados agora, e não dá para agendar para este horário. Escolha outro dia ou espere a loja voltar.');
   if (!j) return nao('fora', `O horário das ${valor.slice(11)} não está disponível. Escolha outro.`, janelasMaisPerto(janelas, valor));
   if (j.esgotada) return nao('esgotada', `O horário das ${j.hora} já encheu. Escolha outro.`, janelasMaisPerto(janelas, valor));
   return { ok: true, janela: j, instante };

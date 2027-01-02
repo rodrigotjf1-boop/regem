@@ -10,7 +10,7 @@ import { ClienteService } from './cliente.service';
 import { juntarNaGravacao } from '../../common/juntar-na-gravacao';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
-import { CODIGO_NA_CONVERSA, MUITOS_CODIGOS, TEXTO_DO_PEDIDO, pedeOCodigoDeEntrada, textoDoCodigoDeEntrada } from './codigo-de-entrada';
+import { CODIGO_NAO_VALE, CODIGO_NA_CONVERSA, MUITOS_CODIGOS, TEXTO_DO_PEDIDO, pedeOCodigoDeEntrada, textoDoCodigoDeEntrada } from './codigo-de-entrada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -221,7 +221,7 @@ descrever('código do cliente: o teto vale com pedidos em paralelo (B-02, Postgr
       svc.confirmarOtp(TOKEN, { telefone: tel, codigo: '222222', nome: 'Bia' }),
     ]);
     expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
-    expect(frases(r).filter((f) => f !== 'ok')).toEqual(['Código expirado. Peça um novo.']);
+    expect(frases(r).filter((f) => f !== 'ok')).toEqual([CODIGO_NAO_VALE]);
     expect(await q(`select 1 from cliente where tenant_id = $1 and telefone = $2`, [T, tel])).toHaveLength(1);
     expect(await otps(tel)).toHaveLength(0);
   });
@@ -237,10 +237,10 @@ descrever('código do cliente: o teto vale com pedidos em paralelo (B-02, Postgr
 
   it('código vencido ou que não existe: "expirado", sem contar tentativa', async () => {
     const tel = telefoneNovo();
-    await expect(svc.confirmarOtp(TOKEN, { telefone: tel, codigo: '123456', nome: 'Davi' })).rejects.toThrow('Código expirado. Peça um novo.');
+    await expect(svc.confirmarOtp(TOKEN, { telefone: tel, codigo: '123456', nome: 'Davi' })).rejects.toThrow(CODIGO_NAO_VALE);
     await comCodigo(tel, '444444');
     await q(`update cliente_otp set expira_em = now() - interval '1 second' where tenant_id = $1 and telefone = $2`, [T, tel]);
-    await expect(svc.confirmarOtp(TOKEN, { telefone: tel, codigo: '444444', nome: 'Davi' })).rejects.toThrow('Código expirado. Peça um novo.');
+    await expect(svc.confirmarOtp(TOKEN, { telefone: tel, codigo: '444444', nome: 'Davi' })).rejects.toThrow(CODIGO_NAO_VALE);
     expect((await otps(tel))[0].tentativas).toBe(0);
   });
 
@@ -317,8 +317,12 @@ describe('o pedido do código pela conversa: só o de "Minha conta" (ERR-2115)',
 
   it('a mensagem do código diz para que serve, e o nome da loja não muda o formato dela', () => {
     expect(textoDoCodigoDeEntrada('123456', 'Loja *Centro*\nSul')).toBe(
-      'Seu código para entrar em *Minha conta*, no cardápio Loja Centro Sul:\n\n*123456*\n\nEle vale por 5 minutos. Volte à página do cardápio e digite o código lá. Não passe este número para ninguém, nem para a loja.',
+      'Seu código para entrar em *Minha conta*, no cardápio Loja Centro Sul:\n\n*123456*\n\nEle vale por 5 minutos. Volte à página do cardápio e digite o código lá.\n\nNão passe este código para ninguém, nem para a loja.',
     );
+    // ERR-2188: a mensagem diz para qual telefone o código vale, com ou sem o 55 e o nono dígito que o WhatsApp tira.
+    for (const wa of ['5521987654321', '552187654321', '21987654321'])
+      expect([wa, textoDoCodigoDeEntrada('123456', 'Loja Exemplo', wa).includes('só para o telefone *(21) 98765-4321*')]).toEqual([wa, true]);
+    expect(textoDoCodigoDeEntrada('123456', 'Loja Exemplo', '4915112345678')).not.toContain('só para o telefone');
     expect(textoDoCodigoDeEntrada('123456', null)).toContain('no cardápio da loja:');
   });
 });
@@ -402,7 +406,7 @@ descrever('o código de entrada na loja da API oficial (ERR-2115, Postgres real)
     await escreveu(wa, 23);
     const r = await svc.enviarOtp(TOKEN, tel);
     expect(r).toMatchObject({ ok: true, enviado: true });
-    expect(naMeta).toEqual([{ para: wa, texto: textoDoCodigoDeEntrada(doTexto(naMeta[0].texto), 'Loja Exemplo') }]);
+    expect(naMeta).toEqual([{ para: wa, texto: textoDoCodigoDeEntrada(doTexto(naMeta[0].texto), 'Loja Exemplo', wa) }]);
     expect(noN8n).toEqual([]);
     // a equipe e o atendente leem a conversa: ela diz que o código foi, sem o número
     expect(await conversa(wa)).toEqual([{ direcao: 'entrada', texto: 'oi' }, { direcao: 'saida', texto: CODIGO_NA_CONVERSA }]);
@@ -470,7 +474,7 @@ descrever('o código de entrada na loja da API oficial (ERR-2115, Postgres real)
   it('o código mandado a um número não abre a conta de outro', async () => {
     const [a, b] = [pessoa(), pessoa()];
     await chega(a.wa, TEXTO_DO_PEDIDO);
-    await expect(svc.confirmarOtp(TOKEN, { telefone: b.tel, codigo: doTexto(naMeta[0].texto), nome: 'Caio' })).rejects.toThrow('Código expirado. Peça um novo.');
+    await expect(svc.confirmarOtp(TOKEN, { telefone: b.tel, codigo: doTexto(naMeta[0].texto), nome: 'Caio' })).rejects.toThrow(CODIGO_NAO_VALE);
   });
 
   it('o sexto pedido pela conversa em 15 minutos não gera código', async () => {

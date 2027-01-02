@@ -23,6 +23,14 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **Dez acertos da noite de 01/01 (ERR-2187 a ERR-2197; 02/01/2027; sem migration) — depois do `.exe` 1.30.27; METADE PEDE A LOJA.**
+  **Precisa do `.zip` (ou do `.exe`) na loja com servidor:** o pedido que virou Pix e foi pago deixa de aparecer como "cobrar" em Retirada /
+  Encomendas; a pausa do cardápio e do iFood feita no PC da loja vale na hora, e não em até 1 minuto; o botão do chat do iFood e da 99 abre a
+  conversa antes de o caso chegar à fila; e os motivos da disputa do iFood em português na tela do Atendimento.
+  **Só da nuvem, vale no merge:** o troco respondido no cardápio, a pausa que não deixa agendar para o mesmo dia, a mensagem de pausa que não vai
+  a quem já tem pedido, o link das vagas, o código de "Minha conta", o comprovante sem pedido, a busca pela descrição e os motivos do iFood no
+  WhatsApp do gestor. **APK do atendimento:** os motivos do iFood em português no app (`app-atendimento/lib/modelo.dart`).
+
 - **O que vai para o lixo, e o que ainda dá para salvar (fase QP3, a última da AG13; 01/01/2027; mig 673, nas duas pontas) — depois do `.exe` 1.30.27; a
   nuvem vale com o deploy do merge, desligada até `QUANTO_PREPARAR=1` no serviço `regem-api` (a mesma chave do "Quanto preparar"); a parte da loja pede
   `.zip` e `.exe` (toca `backend/edge/sync-daemon.mjs`).** O computador do Regem na loja não lê essa chave: lá, a pergunta e a doação só aparecem com o

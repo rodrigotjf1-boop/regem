@@ -66,7 +66,7 @@ Regras de cor: a **cor da loja aparece só na ação principal** (botões, sele�
 - **Rodapé (regra principal):** falta algo → botão neutro com o motivo de `falta()` ("Escolha o bairro ▾", "Agende o horário do pedido ▾", "Escolha como vai pagar ▾"), que rola até o campo e foca. Nada falta → botão na cor da loja com o valor: "Continuar", "Ir para pagamento", "Fazer pedido" ou **"Agendar pedido"** (loja fechada ou horário agendado).
 - **Sacola:** itens; **"Vira trio?" dentro da sacola** (§5.2); "Adicionar mais itens"; barra de frete grátis; "Combina com seu pedido" em linhas; subtotal e a nota "Entrega e pagamento nas próximas etapas". Sem cupom aqui.
 - **Entrega e contato (cliente novo):** tipo (com indisponível bloqueado e o horário de volta, base §5.5); endereço (bairro já vem do chip do topo, se escolhido) → rua → complemento + número; quando (agora / agendar, com `min` na próxima abertura quando fechada); nome e WhatsApp.
-- **Pagamento:** formas em dois grupos, Pix com "Mais rápido"; troco; nota; **"Seus benefícios"** (base §5.6) com o cupom sugerido em cartão + "Tenho outro código", "Usar meu cashback", progresso do plano de fidelidade e cashback a ganhar; resumo com "Cashback usado" quando houver.
+- **Pagamento:** formas em dois grupos, Pix com "Mais rápido"; troco respondido antes de seguir (o valor ou "Não preciso de troco"); nota; **"Seus benefícios"** (base §5.6) com o cupom sugerido em cartão + "Tenho outro código", "Usar meu cashback", progresso do plano de fidelidade e cashback a ganhar; resumo com "Cashback usado" quando houver.
 
 ### 5.1 Pedido expresso (cliente que já comprou)
 

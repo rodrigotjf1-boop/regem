@@ -176,6 +176,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { decidirPrazoPixRede, type DecisaoDoPrazo } from './prazo-pix-rede';
 import { decidirPrazoPixDoProvedor } from './prazo-pix-provedor';
 import { parcelasDoCheckout, sinalCobreOTotal, valorDoSinal } from './parcelas-do-checkout';
+import { pagaEmDinheiro, trocoDoCheckout } from './troco-do-checkout';
 import { GatewayError } from '../../common/gateway-erro';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { Cron, Interval } from '@nestjs/schedule';
@@ -2904,7 +2905,7 @@ export class CardapioService {
    * As janelas do pedido agendado de um dia (D4, G2/G3/G7/G9) — o "Para quando?" do cardápio e o atendente: o dia escolhido
    * (ou o primeiro permitido), os dias que dá para escolher e as janelas de 15 min com a esgotada marcada. Desligado = vazio.
    */
-  async janelasDoAgendado(cfg: any, dia: unknown, tipo: unknown, agora = new Date()) {
+  async janelasDoAgendado(cfg: any, dia: unknown, tipo: unknown, agora = new Date(), jaMarcado = false) {
     const ajustes = ajustesDoAgendado(cfg);
     const dias = ajustes.ativo ? diasPermitidos(agora, ajustes.dias) : [];
     if (!ajustes.ativo) return { ativo: false, dias, dia: null, janelas: [] as Janela[] };
@@ -2925,6 +2926,7 @@ export class CardapioService {
       limite: ajustes.limite,
       ocupacao,
       pausaAte: pausa?.ate ? new Date(pausa.ate) : null,
+      jaMarcado,
     });
     return { ativo: true, dias, dia: escolhido, janelas, limite: ajustes.limite, preparoMin: preparoDoTipo(cfg, tipoDoPedido) };
   }
@@ -3966,6 +3968,7 @@ export class CardapioService {
       preparoMin: preparoDoTipo(cfg, p.tipo),
       ocupacao,
       pausaAte: pausa?.ate ? new Date(pausa.ate) : null,
+      jaMarcado: true, // a pausa segura só pedido novo (G7)
     });
     if (!conf.ok) {
       const sug = conf.sugestoes.map((j) => rotuloDaJanela(j.valor)); // com o dia: o atendente do WhatsApp manda de volta
@@ -4035,7 +4038,7 @@ export class CardapioService {
   async janelasDoAgendadoDaLoja(tenantId: string, unidadeId: string | null, dia: unknown, tipo: unknown, pedidoId?: string) {
     const cfg = await this.configRaw(tenantId, unidadeId).then((c) => (c ? this.comDiasEspeciais(c) : c));
     if (!cfg) throw new NotFoundException('Cardápio não configurado.');
-    const r = await this.janelasDoAgendado({ ...cfg, agendadoAtivo: true }, dia, tipo);
+    const r = await this.janelasDoAgendado({ ...cfg, agendadoAtivo: true }, dia, tipo, new Date(), true);
     if (!pedidoId) return r;
     const ocupacao = await this.ocupacaoDasJanelas(tenantId, null, String(r.dia), pedidoId);
     const limite = ajustesDoAgendado(cfg).limite;
@@ -6840,7 +6843,6 @@ export class CardapioService {
         details: { premioSaiu: premioSumiu, total: grande },
       });
     }
-    const trocoPara = nadaAPagar ? undefined : dto.trocoPara;
     // Sem forma escolhida = "pagar na entrega, a combinar" (NÃO 'entrega', que é o
     // tipo de entrega e vazava no campo de pagamento).
     const formaEscolhida = orcamento ? 'faturamento' : nadaAPagar ? 'a_combinar' : dto.formaPagamento ?? 'a_combinar';
@@ -6871,6 +6873,16 @@ export class CardapioService {
           ? 'Esta encomenda pede um sinal online, e a loja não está recebendo pagamento online agora. Fale com a loja.'
           : 'Esta loja não está recebendo pagamento online agora. Escolha outra forma de pagamento.',
       );
+    // O sinal da encomenda, conhecido ANTES de gravar: entra nas parcelas do pedido (FIN-R1-01) e no `sinal_valor` mais abaixo.
+    const sinalDoCheckout = exigeSinal && sinalRule ? valorDoSinal(grande, Number(sinalRule.sinalPct) || 0) : null;
+    // O TROCO (ERR-2187): a página pede a nota ou "Não preciso de troco", e o valor é conferido aqui antes de gravar; fora do
+    // dinheiro ele não existe. O atendente do WhatsApp confere na conversa (`conferirPagamento`) e passa direto.
+    let trocoPara = nadaAPagar ? undefined : dto.trocoPara;
+    if (trocoPara != null && interno.telefoneVerificado !== true) {
+      const t = trocoDoCheckout(pagaEmDinheiro(forma) ? trocoPara : null, paraReais(paraCentavos(grande) - paraCentavos(sinalDoCheckout ?? 0)));
+      if (!t.ok) throw new BadRequestException(t.mensagem);
+      trocoPara = t.troco;
+    }
     // O cliente bloqueado para retirada (mig 629): antes de gravar. O pedido que saiu de graça não tem o que pagar antes. A
     // ocorrência da recorrência (`_sistema`) já foi combinada na assinatura.
     if (tipo === 'retirada' && !orcamento && !(dto as any)._sistema) {
@@ -6945,8 +6957,6 @@ export class CardapioService {
     // calam o aviso de WhatsApp — o resumo do robô é o aviso.
     const avisoNoResumo = interno.avisoNoResumo === true;
     const opcoesDoAceite = { avisoNoResumo };
-    // O sinal da encomenda, conhecido ANTES de gravar: entra nas parcelas do pedido (FIN-R1-01) e no `sinal_valor` logo abaixo.
-    const sinalDoCheckout = exigeSinal && sinalRule ? valorDoSinal(grande, Number(sinalRule.sinalPct) || 0) : null;
     // Sinal de 100% (FIN-R2-03): o pedido inteiro é pago no Pix do sinal — a forma do pedido é o Pix, não a escolhida para um
     // "resto" que não existe (com ela, a venda ia como dinheiro e a entrega punha o total na gaveta).
     const formaDoPedido = sinalCobreOTotal(grande, sinalDoCheckout) ? 'pix' : forma;

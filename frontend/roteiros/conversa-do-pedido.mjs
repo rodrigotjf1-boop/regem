@@ -1,7 +1,8 @@
 // Roteiro de tela da CONVERSA DO PEDIDO (/atendimento?pedido=…, 31/12/2026): o botão do pedido do iFood e da 99 no Painel do Delivery abre o
 // Atendimento na conversa dele. A API simulada. Confere, em cada largura, a gaveta com as mensagens do pedido, sem barra para o lado nem
 // texto fora. Numa largura só: "Assumir a conversa" manda o canal e a chave e abre o caso; com caso aberto, a tela vai direto a ele, sem
-// gaveta; o pedido em que ninguém escreveu ("Escrever ao cliente"); a ponte desligada, o pedido antigo e nenhum PC com a ponte, cada um com
+// gaveta; o caso que ainda não chegou à fila da loja abre o chat na própria gaveta, e "Ver o caso inteiro" leva o texto começado
+// (ERR-2196); o pedido em que ninguém escreveu ("Escrever ao cliente"); a ponte desligada, o pedido antigo e nenhum PC com a ponte, cada um com
 // o seu aviso; a leitura que falha e o "Tentar de novo"; a Execução, que lê e não assume; e fechar tira o pedido do endereço.
 import { comALojaEscolhida, historicoDoCaso, pedidoDoCaso, responder, tokenFalso, umaLinha } from './comum.mjs';
 
@@ -82,11 +83,14 @@ const medir = (page) =>
   });
 
 export default async function roteiroConversaDoPedido({ nav, base, ok, foto, larguras }) {
-  async function abrir(w, { token = GERENTE, corpo = resposta(), casos = [OUTRO], falhar = 0 } = {}) {
+  async function abrir(w, { token = GERENTE, corpo = resposta(), casos = [OUTRO], falhar = 0, demora = false } = {}) {
     const fila = [...casos];
     const assumidos = [];
     const lidas = [];
     const conta = { falhar };
+    const enviados = [];
+    /** O caso nasceu na nuvem e ainda não está na fila da loja: chega quando o roteiro manda. */
+    const chegar = () => fila.push(casoDoPedido());
     const ctx = await nav.newContext({ viewport: { width: w, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await comALojaEscolhida(ctx);
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), token);
@@ -111,10 +115,14 @@ export default async function roteiroConversaDoPedido({ nav, base, ok, foto, lar
       }
       if (p === '/atendimento/conversas-agora/assumir') {
         assumidos.push(JSON.parse(req.postData() || '{}'));
-        fila.push(casoDoPedido());
+        if (!demora) chegar();
         return responder(route, { ok: true, id: 'c-ped' }, 201);
       }
       if (p === '/atendimento/conversas-agora') return responder(route, { conversas: [], roboResponde: true, whatsapp: null, instagram: null, messenger: null });
+      if (p === '/atendimento/c-ped/chat' && req.method() === 'POST') {
+        enviados.push(JSON.parse(req.postData() || '{}'));
+        return responder(route, { ok: true }, 201);
+      }
       if (/^\/atendimento\/c-\w+\/chat$/.test(p)) return responder(route, { disponivel: true, canal: 'ifood', ponte: { ligada: true, responde: true }, mensagens: mensagens() });
       if (/^\/atendimento\/c-\w+\/pedido$/.test(p)) return responder(route, { pedido: pedidoDoCaso() });
       if (/^\/atendimento\/c-\w+\/historico$/.test(p)) return responder(route, historicoDoCaso());
@@ -123,7 +131,7 @@ export default async function roteiroConversaDoPedido({ nav, base, ok, foto, lar
     });
     await page.goto(`${base}/atendimento?pedido=${PEDIDO}`);
     const gaveta = page.locator('[role="dialog"]', { has: page.locator('[data-conversa-do-pedido-aberta]') });
-    return { ctx, page, erros, gaveta, assumidos, lidas };
+    return { ctx, page, erros, gaveta, assumidos, lidas, enviados, chegar };
   }
   const chegou = (l, prazo = 15000) => l.first().waitFor({ timeout: prazo }).then(() => true, () => false);
 
@@ -157,6 +165,36 @@ export default async function roteiroConversaDoPedido({ nav, base, ok, foto, lar
     const { ctx, page, assumidos } = await abrir(w, { corpo: resposta({ casoId: 'c-ped', conversa: null }), casos: [OUTRO, casoDoPedido()] });
     ok(await chegou(page.getByRole('textbox', { name: /Escrever para Mariana .* no chat do iFood/ })), `${w}: com caso aberto do pedido, a tela vai direto a ele`);
     ok((await page.locator('[data-conversa-do-pedido-aberta]').count()) === 0 && assumidos.length === 0, `${w}: sem a gaveta e sem assumir nada`);
+    await ctx.close();
+  }
+
+  // O caso nasce na nuvem e só entra na fila da loja na volta seguinte do sincronismo: até lá, escreve-se na própria gaveta (ERR-2196).
+  for (const w of [320, 375, 768, 1280]) {
+    const direto = w === 375 || w === 1280; // o caso já aberto na nuvem; nas outras larguras, o que nasce do "Assumir"
+    const corpo = direto ? resposta({ casoId: 'c-ped' }, { mensagens: [], ultima: null, comRobo: false }) : resposta();
+    const { ctx, page, erros, gaveta, enviados, chegar } = await abrir(w, { corpo, demora: true });
+    if (!direto) await gaveta.getByRole('button', { name: 'Assumir a conversa' }).click();
+    const janela = page.locator('[role="dialog"]', { has: page.locator('[data-chat-do-pedido="ifood"]') });
+    const campo = janela.getByRole('textbox', { name: /Escrever para Mariana .* no chat do iFood/ });
+    ok(await chegou(campo), `${w}: o caso ainda não está na fila, e o chat do pedido abre assim mesmo`);
+    ok(await chegou(janela.getByText(FALOU, { exact: true })), `${w}: com o que o cliente escreveu`);
+    ok((await janela.getByText(/O caso ainda está chegando à fila/).count()) === 1, `${w}: e o aviso de que o caso está chegando`);
+    const achados = await medir(page);
+    ok(achados.length === 0, `${w}: sem barra para o lado nem texto fora no chat (${umaLinha(achados.join(' | '), 300)})`);
+    if (w === 375 || w === 1280) await page.screenshot({ path: foto(`conversa-do-pedido-chegando-${w}.png`) });
+    await campo.fill('Oi, Mariana! O entregador já está no seu bloco.');
+    await janela.getByRole('button', { name: 'Enviar pelo iFood' }).click();
+    const limpou = await page.waitForFunction(() => document.querySelector('[data-chat-do-pedido] textarea')?.value === '', null, { timeout: 8000 }).then(() => true, () => false);
+    ok(limpou && enviados.length === 1 && enviados[0].texto.startsWith('Oi, Mariana!'), `${w}: a mensagem sai dali (${enviados.length})`);
+    await campo.fill('Ele deixou na portaria');
+    chegar();
+    const ver = janela.getByRole('button', { name: 'Ver o caso inteiro' });
+    ok(await chegou(ver, 25000), `${w}: quando o caso chega à fila, aparece "Ver o caso inteiro"`);
+    await ver.click();
+    const noCaso = page.getByRole('textbox', { name: /Escrever para Mariana .* no chat do iFood/ });
+    ok(await chegou(noCaso), `${w}: que abre o caso do pedido`);
+    ok((await noCaso.inputValue()) === 'Ele deixou na portaria', `${w}: com o texto que a pessoa tinha começado`);
+    ok(new URL(page.url()).search === '' && erros.length === 0, `${w}: sem o pedido no endereço e sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
 

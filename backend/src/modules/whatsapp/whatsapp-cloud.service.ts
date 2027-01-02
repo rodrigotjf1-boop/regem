@@ -1674,7 +1674,7 @@ export class WhatsappCloudService {
    * número: a equipe e o atendente leem `whatsapp_mensagem`, e o código abre a conta do cliente. Lança na recusa da Meta.
    */
   async enviarCodigoDeEntrada(tenantId: string, numero: string, codigo: string, loja: string | null) {
-    const r = await this.enviarInterno(tenantId, numero, { texto: textoDoCodigoDeEntrada(codigo, loja) });
+    const r = await this.enviarInterno(tenantId, numero, { texto: textoDoCodigoDeEntrada(codigo, loja, numero) });
     await this.gravar({
       tenantId,
       telefone: soDigitos(numero),

@@ -194,7 +194,7 @@ caso('R1-41: o envio confere o guardado antes e manda o que decidiu; depois do p
   assert.match(hook, /const noEnvio = cupomNoEnvio\(cupomGuardado, cupomOk, conferido\);/);
   assert.match(hook, /cupom: cupomEnvio,/);
   assert.doesNotMatch(hook, /cupom: cupomOk\?\.valido \? chk\.cupom\.trim\(\) : undefined/);
-  assert.match(hook, /setChk\(\(s: any\) => \(\{ \.\.\.s, observacao: '', cupom: '' \}\)\);\n      setCupomGuardado\(''\);\n      setCupomOk\(null\);/);
+  assert.match(hook, /setChk\(\(s: any\) => \(\{ \.\.\.s, observacao: '', cupom: '', troco: '', semTroco: false \}\)\);\n      setCupomGuardado\(''\);\n      setCupomOk\(null\);/);
 });
 caso('R1-41 (com a R1-45): a conferência do cupom leva o tipo e a taxa, e a API só manda a taxa conhecida', () => {
   assert.match(hook, /cardapioCupomValidar\(token, cod, total, chk\.telefone, getClienteToken\(token\) \|\| undefined, \{\n        tipo: tipoDoCupom,\n        taxa: taxaDoCupom,\n      \}\)/);

@@ -22,6 +22,7 @@ import {
   textoDoPixDaMudancaAguardando,
   textoDoPixDaMudancaPago,
   textoDoSemPedido,
+  textoDoSemPedidoPergunta,
 } from '../../common/comprovante-do-cliente';
 import { AtendimentoService } from '../atendimento/atendimento.service';
 import { resumoDoRobo } from '../atendimento/resumo-do-robo';
@@ -193,6 +194,9 @@ export class ComprovanteDoClienteService implements OnModuleInit, OnModuleDestro
       // Nenhum pedido com este telefone: "ver se ele colocou o número certo" — o pedido recente, com pagamento online, de
       // um telefone QUASE igual vai para a EQUIPE (o cliente não ouve nada do pedido de outro número).
       const parecido = await this.pedidoDeTelefoneParecido(tenantId, chave, agora);
+      // Na primeira vez, só a pergunta (ERR-2194): a equipe entra com o pedido de número quase igual, ou se ele mandar de novo.
+      const insistiuSemPedido = antesDisso?.caso === 'sem_pedido' && agora.getTime() - antesDisso.em >= INSISTENCIA_DO_COMPROVANTE_MS;
+      if (!parecido && !insistiuSemPedido) return this.fechar(await enviar(textoDoSemPedidoPergunta()), () => lembrar('sem_pedido', null));
       const c = await this.chamarEquipe(tenantId, token, cliente, parecido?.pedido ?? null, {
         motivo: 'mandou comprovante, mas não há pedido com este número de WhatsApp',
         quer: 'confirmar o pagamento',

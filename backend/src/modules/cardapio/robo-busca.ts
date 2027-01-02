@@ -221,6 +221,9 @@ function adicionaisDo(p: any, soOpcionais = false): Adicional[] {
 
 const casa = (t: Termo, palavras: Set<string>) => t.formas.some((f) => palavras.has(f));
 
+/** A descrição sem o que ela diz que NÃO tem ("sem glúten", "não leva cebola"): o contrário nunca vira "leva". */
+const semNegacao = (descricao: unknown): string => normalizar(descricao).replace(/\b(?:sem|nao (?:leva|contem|tem|vai))(?: \w+){1,2}/g, ' ');
+
 type Analise = {
   p: any;
   leva: boolean;
@@ -255,6 +258,9 @@ export function procurarNoCardapio(menu: any, busca: string, dados: DadosDaBusca
     if (ficha || doCombo.length) ingW.set(p.id, { palavras: new Set([...(ficha ?? []), ...doCombo]), fonte: 'ficha' });
     else ingW.set(p.id, { palavras: palavrasDe(p.descricao), fonte: 'descricao' });
   }
+  // A DESCRIÇÃO de quem tem ficha técnica (ERR-2195): a ficha diz os ingredientes, e é ela que vale ("leva bacon?"). Mas "artesanal",
+  // "defumado" e "da casa" só estão no texto que o cliente lê: a palavra que não aparece em mais nada do cardápio vale pela descrição.
+  const descW = new Map<string, Set<string>>(produtos.map((p) => [p.id, palavrasDe(semNegacao(p.descricao))]));
 
   const grupoCasa = (t: Termo, p: any) => {
     const g = t.grupo as keyof typeof GRUPOS;
@@ -279,8 +285,10 @@ export function procurarNoCardapio(menu: any, busca: string, dados: DadosDaBusca
           casa(t, catW.get(p.id)!) ||
           opcoesW.get(p.id)!.some((a) => casa(t, a.palavras)),
     );
-  const naoAchei = termos.filter((t) => !existe(t)).map((t) => t.texto);
-  if (naoAchei.length < termos.length) termos = termos.filter(existe);
+  const soNaDescricao = new Set(termos.filter((t) => !t.numero && !existe(t) && produtos.some((p) => casa(t, descW.get(p.id)!))));
+  const achou = (t: Termo) => soNaDescricao.has(t) || existe(t);
+  const naoAchei = termos.filter((t) => !achou(t)).map((t) => t.texto);
+  if (naoAchei.length < termos.length) termos = termos.filter(achou);
   const qCompacta = termos.map((t) => t.texto).join('');
 
   const analisar = (p: any): Analise => {
@@ -325,6 +333,11 @@ export function procurarNoCardapio(menu: any, busca: string, dados: DadosDaBusca
       }
       if (casa(t, cat)) {
         pontos += 10;
+        continue;
+      }
+      if (soNaDescricao.has(t) && casa(t, descW.get(p.id)!)) {
+        pontos += 15;
+        porque = porque ?? 'descricao';
         continue;
       }
       const ad = adds.find((a) => casa(t, a.palavras));

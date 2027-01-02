@@ -25,9 +25,22 @@ export const MOTIVO_IFOOD: Record<string, string> = {
   PRODUCT_QUALITY: 'Qualidade do produto',
   LATE_DELIVERY: 'Entrega atrasada',
   CUSTOMER_REQUEST: 'Solicitação do cliente',
+  // Os de propor mais tempo e de aceitar, como o iFood mandou nas disputas de verdade (ERR-2190).
+  LACK_OF_DRIVERS: 'Falta de entregadores',
+  DRIVER_IS_ALREADY_AT_THE_ADDRESS: 'O entregador já está no endereço',
+  ORDER_OUT_FOR_DELIVERY: 'O pedido já saiu para entrega',
+  OPERATIONAL_ISSUES: 'Problemas na operação da loja',
+  STORE_SYSTEM_ISSUES: 'Problema no sistema da loja',
+  STORE_INTERNAL_DIFFICULTIES: 'Dificuldades internas da loja',
+  OTHER_REASONS: 'Outro motivo',
 };
-const MOTIVOS_DE_RECUSA = Object.keys(MOTIVO_IFOOD);
-const motivo = (c: string | null | undefined) => (c ? MOTIVO_IFOOD[c] ?? c : '');
+/** O código novo do iFood, que ainda não tem tradução: sem o sublinhado e as maiúsculas, com o aviso de que é do iFood. */
+const motivoSemTraducao = (c: string) => `${c.charAt(0)}${c.slice(1).toLowerCase().replace(/_/g, ' ')} (texto do iFood)`;
+/** Os que o iFood aceita na recusa (`MOTIVOS_DE_RECUSA_IFOOD` no servidor): a lista dele, não a das traduções. */
+const MOTIVOS_DE_RECUSA = [
+  'HIGH_STORE_DEMAND', 'UNKNOWN_ISSUE', 'CUSTOMER_SATISFACTION', 'INVENTORY_CHECK', 'SYSTEM_ISSUE', 'WRONG_ORDER', 'PRODUCT_QUALITY', 'LATE_DELIVERY', 'CUSTOMER_REQUEST',
+];
+const motivo = (c: string | null | undefined) => (c ? MOTIVO_IFOOD[c] ?? motivoSemTraducao(c) : '');
 
 const QUANDO: Record<string, string> = {
   AFTER_DELIVERY: 'depois da entrega',

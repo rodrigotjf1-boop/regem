@@ -135,11 +135,18 @@ descrever('o comprovante que o cliente manda (Postgres)', () => {
     expect(l.consultas).toEqual([]); // não mexe no pagamento do pedido de outro número
   });
 
-  it('sem pedido e sem telefone parecido (ou com dois parecidos): a equipe é chamada sem apontar pedido nenhum', async () => {
+  it('ERR-2194: sem pedido e sem telefone parecido (ou com dois parecidos), a 1ª vez só pergunta; se ele insiste, a equipe é chamada sem apontar pedido nenhum', async () => {
     const l = await montar();
     await l.pedido('4478', '21987654322');
     await l.pedido('4479', '21987654311');
     expect(await l.svc.decidir(l.foto({ texto: 'paguei o pix' }), [], AGORA)).toBe('respondido');
+    // Nenhum caso aberto: a resposta ("foi no 21 9…", "é o pedido 88") volta ao atendente, que acha o pedido.
+    expect(l.casos).toEqual([]);
+    expect(l.enviados[0]).toContain('telefone (com DDD) que você colocou no pedido, ou o número do pedido.');
+    expect(l.enviados[0]).not.toMatch(/equipe|chamei/i);
+    const depois = new Date(AGORA.getTime() + INSISTENCIA_DO_COMPROVANTE_MS + 1_000);
+    expect(await l.svc.decidir(l.foto({ texto: 'paguei o pix' }), [], depois)).toBe('respondido');
+    expect(l.enviados[1]).toMatch(/chamei/i);
     expect(l.casos[0].d.pedidoNumero).toBeUndefined();
     expect(l.casos[0].d.resumo.jaFez).toBe('pedi o telefone que ele informou no pedido ou o número do pedido');
   });
@@ -179,10 +186,10 @@ descrever('o comprovante que o cliente manda (Postgres)', () => {
     await l.pedido('4492', '21987654321', { status: 'concluido' });
     expect(await l.svc.decidir(l.foto(), [], AGORA)).toBe('respondido');
     expect(l.enviados[0]).toContain('✅ *Pagamento confirmado*, Maria!\nSeu pedido nº 4492 já foi entregue');
-    // sem pedido nenhum: o mesmo caminho do "não achei pedido com este número" (a equipe é chamada)
+    // sem pedido nenhum: o mesmo caminho do "não achei pedido com este número" (a pergunta)
     const sem = await montar({ leitura: { tipo: 'comprovante', descricao: 'comprovante de pagamento' } });
     expect(await sem.svc.decidir(sem.foto(), [], AGORA)).toBe('respondido');
-    expect(sem.casos).toHaveLength(1);
+    expect(sem.enviados[0]).toContain('não achei pedido feito com este número de WhatsApp');
   });
 
   it('a IA só é chamada quando o contexto não resolve; leitura desligada ou sem resposta = segue como chegou', async () => {
@@ -202,7 +209,12 @@ descrever('o comprovante que o cliente manda (Postgres)', () => {
     await l.pedido('4481', '21987654321');
     expect(await l.svc.decidir(l.foto(), [], AGORA)).toBe('segue');
     const l2 = await montar({ enviado: false });
-    expect(await l2.svc.decidir(l2.foto({ texto: 'comprovante' }), [], AGORA)).toBe('respondido'); // sem pedido: a equipe foi chamada
+    await l2.pedido('4482', '21987654322', { status: 'novo', sp: 'aguardando', pago: false }); // o telefone quase igual: a equipe é chamada
+    expect(await l2.svc.decidir(l2.foto({ texto: 'comprovante' }), [], AGORA)).toBe('respondido');
     expect(l2.casos).toHaveLength(1);
+    // A pergunta que não saiu, sem a equipe chamada: o robô responde (ERR-2194).
+    const l3 = await montar({ enviado: false });
+    expect(await l3.svc.decidir(l3.foto({ texto: 'comprovante' }), [], AGORA)).toBe('segue');
+    expect(l3.casos).toEqual([]);
   });
 });

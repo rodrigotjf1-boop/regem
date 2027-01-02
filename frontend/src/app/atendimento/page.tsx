@@ -128,7 +128,7 @@ export default function AtendimentoPage() {
     >
       <CasoDoEndereco aoPedir={abrirDoEndereco} />
       {/* `?pedido=…`: a conversa do pedido do iFood e da 99, pelo botão do Painel do Delivery e da Retirada. */}
-      <ConversaDoPedido aoAbrirCaso={abrirDoEndereco} />
+      <ConversaDoPedido aoAbrirCaso={abrirDoEndereco} textoDe={rascunhos.textoDe} guardarTexto={rascunhos.guardar} />
       <AvisosDoAlto fila={fila} chatIfood={chatIfood.aviso} agora={agora} />
 
       {/* O botão do chat oficial do iFood fica no canto de baixo, por cima da tela: com ele aberto, o Enviar e o fim do que rola saem de lá. */}

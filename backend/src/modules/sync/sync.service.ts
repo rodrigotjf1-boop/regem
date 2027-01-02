@@ -1884,7 +1884,7 @@ export class SyncService {
 // atropelavam — o ciclo levava 429, contava como falha, alongava o intervalo (até 5 min) e a nuvem deixava de ver o
 // servidor como vivo: pedido de canal levando de 2 a 5 minutos para descer (ERR-278, medido em 21/10/2026). O ciclo do
 // daemon (assinado, muitos lotes) continua com a trava — é dele a proteção contra ciclos sobrepostos.
-const TABELAS_DO_ENVIO_RAPIDO = new Set(['produto', 'produto_pausa_estoque', 'pedido_externo']);
+const TABELAS_DO_ENVIO_RAPIDO = new Set(['produto', 'produto_pausa_estoque', 'pedido_externo', 'pausa_canal']);
 const LINHAS_DO_ENVIO_RAPIDO = 200;
 // EDGE-R1-78 (auditoria do Edge, 04/12/2026): sem assinatura, com `SYNC_REQUIRE_SIG=true` a nuvem recusava as três chamadas
 // rápidas (401). Agora ele vai ASSINADO, com a sequência própria (`rapido-<ms>`, `sync-sig.ts`) — é ela que o separa do ciclo.

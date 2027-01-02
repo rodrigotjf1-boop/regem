@@ -7,6 +7,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { idPausaDoCanal } from '../../common/id-deterministico';
 import { exigirBooleano } from '../../common/exigir';
 import { ehServidorLocal } from '../../common/modo';
+import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
 import { NAO_LI_A_99, NAO_LI_O_IFOOD, PausaNosCanaisService, type CanaisExternos, type CanalExterno } from './pausa-nos-canais.service';
 import {
   ateDa99,
@@ -95,6 +96,8 @@ export class PausaDoCanalService {
     @Optional() private readonly nosCanais?: PausaNosCanaisService,
     // A faixa da pausa no KDS (onda 2 da auditoria do KDS): pausar, reabrir e estender avisam as telas. Opcional nos testes.
     @Optional() private readonly events?: EventEmitter2,
+    // No servidor da loja: a pausa vai à nuvem na hora, sem esperar o ciclo do sincronismo (ERR-2197). Opcional nos testes.
+    @Optional() private readonly flash?: EdgeFlashSyncService,
   ) {}
 
   /**
@@ -161,9 +164,13 @@ export class PausaDoCanalService {
     return e.disponivel ? e.unidadeId : unidadeAtual;
   }
 
-  /** Depois de mudar uma pausa do iFood ou da 99 na nuvem: a rotina leva ao canal já (no servidor da loja, o sync leva). */
-  private levarAosCanais(canais: readonly CanalDaPausa[]) {
-    if (canais.some(ehExterno) && !ehServidorLocal()) void this.nosCanais?.acordar();
+  /**
+   * Depois de mudar uma pausa. Na nuvem, a rotina leva ao iFood e à 99 já. No servidor da loja, a pausa sobe na hora: é na nuvem que o
+   * cardápio online e a rotina dos canais a leem.
+   */
+  private levarAosCanais(mudaram: readonly { canal: CanalDaPausa; id: string }[]) {
+    if (ehServidorLocal()) void this.flash?.flashPausasDeCanal(mudaram.map((m) => m.id));
+    else if (mudaram.some((m) => ehExterno(m.canal))) void this.nosCanais?.acordar();
   }
 
   /**
@@ -445,7 +452,7 @@ export class PausaDoCanalService {
         entidadeId: idPausaDoCanal(user.tenantId, a.unidadeId, a.canal),
         detalhe: { canal: a.canal, motivo: m.motivo, motivoTexto: m.motivoTexto, ate: a.ate.toISOString(), tempo: a.tempo },
       });
-    this.levarAosCanais(escolhidos);
+    this.levarAosCanais(alvos.map((a) => ({ canal: a.canal, id: idPausaDoCanal(user.tenantId, a.unidadeId, a.canal) })));
     this.events?.emit('kds.pausa.mudou', { tenantId: user.tenantId }); // a faixa do KDS deste servidor relê na hora
     return this.estado(user.tenantId, unidadeAtual, agora);
   }
@@ -488,7 +495,7 @@ export class PausaDoCanalService {
           ...(antes.vigente ? {} : { deNovoNoCanal: true }),
         },
       });
-      this.levarAosCanais([canal]);
+      this.levarAosCanais([{ canal, id }]);
     }
     this.events?.emit('kds.pausa.mudou', { tenantId: user.tenantId }); // a faixa do KDS deste servidor relê na hora
     return this.estado(user.tenantId, unidadeAtual, agora);
@@ -523,7 +530,7 @@ export class PausaDoCanalService {
       return { ok: true as const, ate: e.ate, eraAte: new Date(atual) };
     });
     if (!feito.ok) throw new BadRequestException(feito.erro);
-    this.levarAosCanais([canal]);
+    this.levarAosCanais([{ canal, id }]);
     await this.auditoria.registrar({
       tenantId: user.tenantId,
       atorId: user.colaboradorId,
