@@ -218,7 +218,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     id: 'cancelar-pedido',
     titulo: 'Cancelar um pedido do delivery',
     ...DELIVERY_PAINEL,
-    palavras: ['cancelar pedido', 'cancelamento', 'estornar pedido', 'cliente desistiu', 'perda', 'reutilizados'],
+    palavras: ['cancelar pedido', 'cancelar no delivery', 'cancelamento', 'estornar pedido', 'cliente desistiu', 'perda', 'reutilizados'],
     passos: [
       'Selecione o pedido e clique em "CANCELAR"; abre o detalhe.',
       'Clique em "Cancelar", escreva o "Motivo" e a senha de quem libera (presidente, gerente ou supervisão).',
@@ -534,7 +534,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     ],
     botoes: ['Buscar', 'Últimas vendas', '🖨 Reimprimir (térmica)', 'Cancelar venda (estornar)'],
     imagem: ['PDV · Balcão › Cupons, no menu', 'o campo "Buscar por senha/nº"', 'a lista "Últimas vendas"'],
-    notas: ['Aqui ficam o balcão, a mesa, o totem e a retirada; as entregas ficam em Delivery › Cupons.', 'Esta tela é a lista das vendas; o cupom de desconto é outro assunto.'],
+    notas: ['Aqui ficam o balcão, a mesa, o totem e a retirada; as entregas ficam nos cupons do delivery.', 'Esta tela é a lista das vendas; o cupom de desconto é outro assunto.'],
     veja: ['cupons-do-delivery', 'cupom-desconto'],
   },
   {
@@ -551,7 +551,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     ],
     botoes: ['Hoje', 'Outro dia', 'Reimprimir', 'Abrir', 'Cancelar'],
     imagem: ['Delivery › Cupons, no menu', 'o período, começando por "Hoje"', 'o botão "Abrir" do pedido'],
-    notas: ['Aqui ficam só as entregas; o balcão e a retirada ficam em PDV · Balcão › Cupons.', 'Não dá para desfazer um cancelamento.'],
+    notas: ['Aqui ficam só as entregas; o balcão e a retirada ficam nos cupons do balcão.', 'Não dá para desfazer um cancelamento.'],
     veja: ['cancelar-pedido', 'reimprimir-cancelar-venda'],
   },
 
