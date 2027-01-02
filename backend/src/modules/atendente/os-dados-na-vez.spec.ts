@@ -41,7 +41,7 @@ describe('quando a resposta não pode sair assim', () => {
   });
 
   it('ofereceu, perguntou, anotou ou chamou a equipe: a resposta sai', () => {
-    for (const r of [oferecerOCardapio(), perguntarOQue(), perguntarSePode('copia', 'cliente'), perguntarSePode('corrigir', 'cliente'), sairDasOfertas(), anotado('apagar'), jaAnotado('apagar')])
+    for (const r of [oferecerOCardapio(), perguntarOQue(), perguntarSePode('copia', 'cliente'), perguntarSePode('corrigir', 'cliente'), sairDasOfertas(), anotado('apagar'), jaAnotado()])
       expect([r.paraOCliente, usou(naVez(), r).falta(r.paraOCliente ?? '')]).toEqual([r.paraOCliente, false]);
     expect(usou(naVez(), { ok: true, id: 'caso-1' }, 'chamar_atendente').falta('Já passei os seus dados à equipe.')).toBe(false);
   });

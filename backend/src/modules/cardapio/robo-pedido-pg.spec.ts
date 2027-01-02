@@ -759,6 +759,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
       faltam: 'R$ 14,00',
       completa: 'X-Bacon — R$ 25,90 (o pedido fica R$ 31,90)',
       retiradaSemMinimo: true,
+      comoDizer: expect.stringContaining('o que ele recusou não volta'), // ERR-2209
     });
     r = await robo.mexerNosItens(c, { acao: 'fechar' });
     expect(r.pedido.proximo).toMatchObject({ campo: 'endereco', opcoes: ['Sim, nesse', 'Outro endereço', 'Retirar na loja'] });

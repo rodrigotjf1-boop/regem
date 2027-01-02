@@ -105,8 +105,8 @@ export function provaDoPedidoPelaConversa(url: () => string): void {
       for (const fone of [com, sem]) {
         const juntas = await Promise.all([1, 2, 3].map(() => pedir(conversa(fone), FACAM)));
         for (const r of juntas) expect(r).toMatchObject({ ok: true, anotado: true });
-        expect(await pedir(conversa(fone), { ...FACAM, nome: 'Bruna' })).toEqual(jaAnotado('apagar'));
-        expect(await pedir(conversa(fone), APAGAR)).toEqual(jaAnotado('apagar'));
+        expect(await pedir(conversa(fone), { ...FACAM, nome: 'Bruna' })).toEqual(jaAnotado());
+        expect(await pedir(conversa(fone), APAGAR)).toEqual(jaAnotado());
       }
       expect((await gravados()).map((p) => p.quer)).toEqual(['apagar', 'apagar']);
       // Outra coisa é outro pedido.
@@ -118,7 +118,7 @@ export function provaDoPedidoPelaConversa(url: () => string): void {
       const fone = celular();
       await l.cliente('Bruna Teles', fone);
       await l.pedidos.criar(l.marina, l.CENTRO, novo({ nome: 'Bruna Teles', quem: 'cliente', quer: 'apagar', porOnde: 'loja', telefone: fone }) as any, HOJE);
-      expect(await pedir(conversa(fone), FACAM)).toEqual(jaAnotado('apagar'));
+      expect(await pedir(conversa(fone), FACAM)).toEqual(jaAnotado());
       expect(await gravados()).toHaveLength(1);
     });
 

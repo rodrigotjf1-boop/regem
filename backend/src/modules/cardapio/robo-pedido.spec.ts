@@ -11,6 +11,7 @@ import {
   acharVariacao,
   adicionaisDoItem,
   alterarEscolhas,
+  comoDizerOMinimo,
   conducaoDoPedido,
   ehLanche,
   escolhasQueFaltam,
@@ -661,8 +662,11 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
     expect(soEntrega).not.toContain('retirada');
     // B10 das rodadas de 02/01/2027 (ERR-2209): "a Coca fica guardada aqui na conversa" e, no toque em "Deixar para depois", "cancelei o pedido".
     const minimo = conducaoDoPedido({ ...base, subtotal: 15 })[0].comoResponder;
-    expect(minimo).toContain('"Deixar para depois" encerra este pedido (cancelar_pedido)');
-    expect(minimo).toContain('não diga que o item fica guardado');
+    expect(minimo).toContain('"Deixar para depois" encerra este pedido, e nada fica reservado: quando ele aceitar, cancelar_pedido');
+    // O mesmo no bloco que a IA lê em toda mensagem: o que ele recusou não volta.
+    expect(comoDizerOMinimo(true)).toContain('cada saída se oferece uma vez só (o item de completa e a retirada na loja), e o que ele recusou não volta');
+    expect(comoDizerOMinimo(false)).not.toContain('retirada');
+    for (const r of [true, false]) expect(comoDizerOMinimo(r)).toContain('OPCOES: Pôr mais um item | Deixar para depois. "Deixar para depois" encerra este pedido');
   });
   it('B10 da 14ª rodada (.f70): o item que completa o mínimo — porção ou sobremesa primeiro, o mais barato que cobre, sem o esgotado', () => {
     const p = (nome: string, preco: number, papel: 'bebida' | 'sobremesa' | 'porcao' | null, extra: object = {}) => ({ nome, precoVenda: preco, papel, ...extra });

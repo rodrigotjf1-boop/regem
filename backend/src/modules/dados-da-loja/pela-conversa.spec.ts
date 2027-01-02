@@ -15,9 +15,8 @@ const TODAS: [string, RespostaDoPedido][] = [
   ['corrigir', perguntarSePode('corrigir', 'cliente')],
   ['apagar, de quem mandou ficha', perguntarSePode('apagar', 'candidato')],
   ['anotado', anotado('apagar')],
-  ['já anotado', jaAnotado('apagar')],
+  ['já anotado', jaAnotado()],
   ['anotada a cópia', anotado('copia')],
-  ['já anotada a cópia', jaAnotado('copia')],
   ['sair das ofertas', sairDasOfertas()],
   ['fora daqui', foraDaqui()],
   ['sem anotar', semAnotar('falha')],
@@ -75,35 +74,21 @@ describe('o que volta para a IA', () => {
   });
 
   it('só está anotado quando gravou: agora ou antes', () => {
-    expect(TODAS.filter(([, r]) => r.anotado).map(([n]) => n)).toEqual(['anotado', 'já anotado', 'anotada a cópia', 'já anotada a cópia']);
+    expect(TODAS.filter(([, r]) => r.anotado).map(([n]) => n)).toEqual(['anotado', 'já anotado', 'anotada a cópia']);
     expect(TODAS.filter(([, r]) => !r.ok).map(([n]) => n)).toEqual(['fora daqui', 'sem anotar']);
     for (const [, r] of TODAS.filter(([, x]) => !x.anotado)) expect(`${r.paraOCliente ?? ''}`).not.toMatch(/\banotei\b|está anotado/i);
   });
 
   it('o prazo dito é o da lei', () => {
     expect(DIAS_DA_LEI).toBe(15);
-    for (const r of [oferecerOCardapio(), perguntarSePode('copia', 'cliente'), anotado('apagar'), anotado('copia'), jaAnotado('copia')]) expect(r.paraOCliente).toContain('em até 15 dias');
+    for (const r of [oferecerOCardapio(), perguntarSePode('copia', 'cliente'), anotado('apagar'), anotado('copia'), jaAnotado()]) expect(r.paraOCliente).toContain('em até 15 dias');
   });
 
-  // E9 da avaliação de 02/01/2027 (ERR-2200): "pode confirmar que vou receber a cópia?" ouviu "não consigo confirmar", quatro vezes.
-  it('a cópia é entregue, e a IA sabe dizer que sim em toda volta; quem quer apagar não ouve de cópia', () => {
+  // E9 da avaliação de 02/01/2027 (ERR-2200): "pode confirmar que vou receber a cópia?" ouviu "não consigo confirmar", quatro vezes. Como a
+  // loja confere e por onde a cópia chega estão na instrução (`robo-instrucoes.spec.ts`, .f110).
+  it('a cópia é entregue, e isso está no texto que o cliente lê; quem quer apagar ou corrigir não ouve de cópia', () => {
     for (const r of [perguntarSePode('copia', 'cliente'), anotado('copia')]) expect(r.paraOCliente).toContain('entrega a cópia do que tiver no seu nome, ou diz que não tem nada');
-    for (const r of [perguntarSePode('copia', 'cliente'), anotado('copia'), jaAnotado('copia')]) {
-      expect(r.orientacao).toContain('responda que sim');
-      expect(r.orientacao).toContain('impressa na loja ou por um link que abre com um código');
-      expect(r.orientacao).toContain('Nunca diga que não consegue confirmar');
-    }
-    for (const r of [perguntarSePode('apagar', 'cliente'), perguntarSePode('corrigir', 'cliente'), anotado('apagar'), jaAnotado('corrigir')]) expect(JSON.stringify(r)).not.toContain('cópia');
-  });
-
-  // A mesma E9, na rodada seguinte: "vocês vão conferir como que é eu?" ouviu "não tenho os detalhes", e a equipe foi chamada à toa.
-  it('como a loja confere quem é vai em todo pedido que ela anota (CD-4): o código no telefone do cadastro, ou o documento visto na loja', () => {
-    const comALoja = (['apagar', 'copia', 'corrigir'] as const).flatMap((q) => [perguntarSePode(q, 'cliente'), anotado(q), jaAnotado(q)]);
-    for (const r of comALoja) {
-      expect(r.orientacao).toContain('um código para o telefone do cadastro, ou pede para ver um documento com foto na loja, sem tirar foto dele');
-      expect(r.orientacao).toContain('Pela conversa ninguém pede documento, foto nem senha');
-    }
-    for (const r of [oferecerOCardapio(), sairDasOfertas(), foraDaqui(), semAnotar('falha')]) expect(r.orientacao).not.toContain('telefone do cadastro');
+    for (const r of [perguntarSePode('apagar', 'cliente'), perguntarSePode('corrigir', 'cliente'), anotado('apagar'), anotado('corrigir')]) expect(JSON.stringify(r)).not.toContain('cópia');
   });
 
   it('a oferta do cardápio leva o caminho inteiro, o que fica guardado e a escolha; o link vai no fim, sem opções', () => {
