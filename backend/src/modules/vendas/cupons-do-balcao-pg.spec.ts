@@ -39,7 +39,7 @@ descrever('os cupons do balcão (Postgres real)', () => {
   const producao = new ProducaoPedidoService(db, auditoria, eventos);
   const vendas = new VendasService(db, auditoria, eventos, producao, new FiscalService(db, auditoria), {} as any);
   (vendas as any).imprimirViaCliente = async () => undefined;
-  const controlador = new VendasController(vendas, {} as any, {} as any, {} as any, {} as any);
+  const controlador = new VendasController(vendas);
   const empresas: string[] = [];
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   const um = async (s: string, p: any[] = []) => (await q(s, p))[0].id as string;
