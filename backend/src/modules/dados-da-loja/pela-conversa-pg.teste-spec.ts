@@ -75,7 +75,7 @@ export function provaDoPedidoPelaConversa(url: () => string): void {
     it('"façam vocês": o pedido entra na lista da loja, com o dia e a hora de lá, sem autor; e a resposta não conta nada', async () => {
       const fone = celular();
       const clienteId = await l.cliente('Bruna Teles', fone);
-      expect(await pedir(conversa(fone), FACAM)).toEqual(anotado());
+      expect(await pedir(conversa(fone), FACAM)).toEqual(anotado('apagar'));
       const [p, sobra] = await gravados();
       expect(sobra).toBeUndefined();
       expect(p).toMatchObject({
@@ -88,14 +88,14 @@ export function provaDoPedidoPelaConversa(url: () => string): void {
     });
 
     it('quem não tem cadastro recebe a mesma resposta, e o pedido entra do mesmo jeito', async () => {
-      expect(await pedir(conversa(celular()), FACAM)).toEqual(anotado());
+      expect(await pedir(conversa(celular()), FACAM)).toEqual(anotado('apagar'));
       expect(await gravados()).toEqual([expect.objectContaining({ cliente_id: null, nome: 'Bruna Teles', unidade_id: l.CENTRO })]);
     });
 
     it('sem o nome dito, vale o do perfil; e candidato é candidato', async () => {
       const fone = celular();
       const candidatoId = await l.candidato('Caio Moura', fone, l.NORTE);
-      expect(await pedir(conversa(fone, { nome: 'Caio M.' }), { ...FACAM, nome: '', quem: 'candidato' })).toEqual(anotado());
+      expect(await pedir(conversa(fone, { nome: 'Caio M.' }), { ...FACAM, nome: '', quem: 'candidato' })).toEqual(anotado('apagar'));
       expect(await gravados()).toEqual([expect.objectContaining({ quem: 'candidato', nome: 'Caio M.', candidato_id: candidatoId })]);
     });
 
@@ -105,12 +105,12 @@ export function provaDoPedidoPelaConversa(url: () => string): void {
       for (const fone of [com, sem]) {
         const juntas = await Promise.all([1, 2, 3].map(() => pedir(conversa(fone), FACAM)));
         for (const r of juntas) expect(r).toMatchObject({ ok: true, anotado: true });
-        expect(await pedir(conversa(fone), { ...FACAM, nome: 'Bruna' })).toEqual(jaAnotado());
-        expect(await pedir(conversa(fone), APAGAR)).toEqual(jaAnotado());
+        expect(await pedir(conversa(fone), { ...FACAM, nome: 'Bruna' })).toEqual(jaAnotado('apagar'));
+        expect(await pedir(conversa(fone), APAGAR)).toEqual(jaAnotado('apagar'));
       }
       expect((await gravados()).map((p) => p.quer)).toEqual(['apagar', 'apagar']);
       // Outra coisa é outro pedido.
-      expect(await pedir(conversa(com), { ...FACAM, quer: 'copia' })).toEqual(anotado());
+      expect(await pedir(conversa(com), { ...FACAM, quer: 'copia' })).toEqual(anotado('copia'));
       expect((await gravados()).map((p) => p.quer)).toEqual(['apagar', 'apagar', 'copia']);
     });
 
@@ -118,14 +118,14 @@ export function provaDoPedidoPelaConversa(url: () => string): void {
       const fone = celular();
       await l.cliente('Bruna Teles', fone);
       await l.pedidos.criar(l.marina, l.CENTRO, novo({ nome: 'Bruna Teles', quem: 'cliente', quer: 'apagar', porOnde: 'loja', telefone: fone }) as any, HOJE);
-      expect(await pedir(conversa(fone), FACAM)).toEqual(jaAnotado());
+      expect(await pedir(conversa(fone), FACAM)).toEqual(jaAnotado('apagar'));
       expect(await gravados()).toHaveLength(1);
     });
 
     it('fechado, a pessoa pode pedir de novo; no décimo segundo, quem cuida é a equipe', async () => {
       const c = conversa(celular());
       for (let i = 0; i < 12; i += 1) {
-        expect(await pedir(c, FACAM)).toEqual(anotado());
+        expect(await pedir(c, FACAM)).toEqual(anotado('apagar'));
         const [aberto] = (await gravados()).filter((p) => p.feito_em === null);
         await fechar(aberto.id);
       }
@@ -154,10 +154,10 @@ export function provaDoPedidoPelaConversa(url: () => string): void {
     });
 
     it('a loja é a do número que recebeu a conversa: a do QR Code, a da rede inteira e a única loja', async () => {
-      expect(await pedir(conversa(celular(), { phoneNumberId: '', instancia: porQr }), FACAM)).toEqual(anotado());
-      expect(await pedir(conversa(celular(), { phoneNumberId: daRede }), FACAM)).toEqual(anotado());
+      expect(await pedir(conversa(celular(), { phoneNumberId: '', instancia: porQr }), FACAM)).toEqual(anotado('apagar'));
+      expect(await pedir(conversa(celular(), { phoneNumberId: daRede }), FACAM)).toEqual(anotado('apagar'));
       expect((await gravados()).map((p) => p.unidade_id)).toEqual([l.NORTE, null]);
-      expect(await pedir(conversa(celular(), { phoneNumberId: daOutra }, l.OUTRA), FACAM)).toEqual(anotado());
+      expect(await pedir(conversa(celular(), { phoneNumberId: daOutra }, l.OUTRA), FACAM)).toEqual(anotado('apagar'));
       expect((await gravados(l.OUTRA)).map((p) => p.unidade_id)).toEqual([l.DA_OUTRA]);
     });
 
@@ -166,14 +166,14 @@ export function provaDoPedidoPelaConversa(url: () => string): void {
       const [whatsapp, direct] = [await teste('whatsapp'), await teste('direct')];
       const c = (k: string): ConversaDoPedido => ({ instancia: k, phoneNumberId: '', de: k, nome: 'Teste', ficha: '' });
       expect(await pedir(c(whatsapp), APAGAR)).toEqual(oferecerOCardapio());
-      expect(await pedir(c(whatsapp), FACAM)).toEqual(anotado({ simulado: true }));
+      expect(await pedir(c(whatsapp), FACAM)).toEqual(anotado('apagar', { simulado: true }));
       expect(await pedir(c(direct), FACAM)).toEqual(foraDaqui());
       expect(await pedir(c(chaveDoTeste(randomUUID())), FACAM)).toEqual(foraDaqui());
       expect(await gravados()).toEqual([]);
     });
 
     it('com a separação por empresa ligada no banco, a conversa segue anotando', async () => {
-      expect(await l.comoNoAr.pelaConversa.pedir(conversa(celular()), FACAM, HOJE)).toEqual(anotado());
+      expect(await l.comoNoAr.pelaConversa.pedir(conversa(celular()), FACAM, HOJE)).toEqual(anotado('apagar'));
       expect(await gravados()).toHaveLength(1);
     });
 
@@ -188,7 +188,7 @@ export function provaDoPedidoPelaConversa(url: () => string): void {
       const lidos = async (f: string) => (await lerFatosDoBanco(l.db, `55${f}`, desde, null)).sobreOsDados;
       expect(await pedir(conversa(fone, { phoneNumberId: numero }, t), APAGAR)).toEqual(oferecerOCardapio());
       expect(await lidos(fone)).toEqual([]);
-      expect(await pedir(conversa(fone, { phoneNumberId: numero }, t), FACAM)).toEqual(anotado());
+      expect(await pedir(conversa(fone, { phoneNumberId: numero }, t), FACAM)).toEqual(anotado('apagar'));
       expect([await lidos(fone), await lidos(outro)]).toEqual([['apagar'], []]);
       expect(await limparEmpresaDeAvaliacao(l.db)).toEqual({ ficaram: [] });
       expect(await gravados(t)).toEqual([]);

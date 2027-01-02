@@ -23,6 +23,9 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **O atendente confirma que a cópia dos dados é entregue (ERR-2200; 02/01/2027; sem migration) — só da nuvem, vale no merge.** Antes, dizia ao
+  cliente que não conseguia confirmar.
+
 - **A pausa deixa terminar quem já montava o pedido, e o aviso do bairro atendido só em parte (02/01/2027; sem migration) — só da nuvem, vale no
   merge.** Quem pôs item na sacola antes de a loja pausar termina em até 10 minutos, no cardápio online e no WhatsApp. O bairro com "parcial" ou
   "consultar" no nome mostra, antes do pagamento, que a entrega é só em parte dele, com o botão para perguntar à loja. O atendente confere o bairro dito na primeira mensagem antes de montar o pedido (ERR-2199).
