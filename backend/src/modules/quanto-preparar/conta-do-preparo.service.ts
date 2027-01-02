@@ -1,9 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
-import { lerCadastro, lerCombos } from '../lucro-do-prato/custos-dos-pratos';
+import { agoraNaLoja } from '../compras-prontas/compras-prontas.comum';
 import { carregarFichas, custoPorUnidadeDaFicha } from '../fichas/fichas-carga';
 import { lerPratos } from '../fichas/custo-do-prato';
+import { lerDoLixo } from '../lixo/lixo.leitura';
+import { doLixoNaLista } from '../lixo/na-lista-do-preparo';
+import { lerCadastro, lerCombos } from '../lucro-do-prato/custos-dos-pratos';
 import { somarDias } from '../perfil-cliente/calendario-regra';
 import { diasDoRitmo, marcaDaConta, montarConta, type ContaDaLoja, type LeituraDaLoja } from './conta-do-preparo';
 import { SEMANAS } from './dias-parecidos';
@@ -45,7 +48,7 @@ export class ContaDoPreparoService {
   /** A conta e o que muda a toda hora. Quem abre a lista também grava a previsão do dia, se ninguém gravou ainda. */
   async deAgora(tenantId: string, loja: Loja, agora: Date): Promise<LojaDeAgora> {
     const conta = await this.daLoja(tenantId, loja, agora);
-    const vivo = await this.aoVivo(tenantId, loja, conta);
+    const vivo = await this.aoVivo(tenantId, loja, conta, agora);
     await gravarPrevisoes(this.db, tenantId, loja.id, conta, vivo.ajuste, vivo.dito);
     return { loja, conta, vivo, freezer: await this.freezer(tenantId, conta, vivo) };
   }
@@ -56,20 +59,21 @@ export class ContaDoPreparoService {
     return gravarPrevisoes(this.db, tenantId, loja.id, conta, ajuste, dito);
   }
 
-  async aoVivo(tenantId: string, loja: Loja, conta: Pick<ContaDaLoja, 'hoje' | 'itens'>): Promise<AoVivo> {
+  async aoVivo(tenantId: string, loja: Loja, conta: Pick<ContaDaLoja, 'hoje' | 'itens'>, agora = new Date()): Promise<AoVivo> {
     const { hoje, itens } = conta;
     const doEstoque = itens.filter((i) => !i.pelaReceita).map((i) => i.id);
     const pelaReceita = itens.filter((i) => i.pelaReceita).map(preparado);
-    const [ajuste, dito, saldos, ordens] = await Promise.all([
+    const [ajuste, dito, saldos, ordens, lixo] = await Promise.all([
       lerAjuste(this.db, tenantId), lerDitos(this.db, tenantId, loja.id), lerSaldos(this.db, tenantId, loja, doEstoque, hoje),
       lerOrdensDoDia(this.db, tenantId, loja, [...new Set(itens.map((i) => i.fichaId))], hoje),
+      lerDoLixo(this.db, tenantId, loja.id, somarDias(hoje, -1), hoje, agoraNaLoja(loja.fuso, agora).dia),
     ]);
     const saiuHoje = new Map<string, number>();
     for (const [item, dias] of await lerSaidas(this.db, tenantId, loja, doEstoque, hoje, hoje)) saiuHoje.set(item, dias.get(hoje) ?? 0);
     if (pelaReceita.length) for (const [item, dias] of (await this.pelaReceita(tenantId, loja, pelaReceita, hoje, hoje)).saidas) saiuHoje.set(item, dias.get(hoje) ?? 0);
     const porFicha = new Map<string, OrdemLida[]>();
     for (const o of ordens) porFicha.set(o.fichaId, [...(porFicha.get(o.fichaId) ?? []), o]);
-    return { hoje, ajuste, dito, saldos, saiuHoje, ordens: porFicha };
+    return { hoje, ajuste, dito, saldos, saiuHoje, ordens: porFicha, lixo: doLixoNaLista(lixo, itens, hoje) };
   }
 
   /** A venda de cada prato vezes a receita de hoje. As fichas e o cadastro voltam junto, para quem ainda precisa deles. */

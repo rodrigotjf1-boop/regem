@@ -110,6 +110,12 @@ export function provaDasRespostas(url: () => string): void {
       const corpo = async (id: string, mais: object = {}) => pelaVersao(id, { visto: await visto(id), escrito: `apagar ${await numero(id)}`, pin: PIN, ...mais }) as Promise<any>;
       const apagar = async (id: string, mais: object = {}) => l.apagar.apagar(l.paulo, null, id, await corpo(id, mais), HOJE);
 
+      const mal = await insere(l.pool, 'atendimento_chamado', {
+        tenant_id: l.T, unidade_id: l.CENTRO, tipo: 'reclamacao', status: 'resolvido', telefone: FONES.bruna, criado_em: '2027-05-10T02:30:00Z', sinais: JSON.stringify([{ codigo: 'passou_mal' }]),
+      });
+      await aberto('bruna, passou mal', bruna);
+      await l.q(`delete from atendimento_chamado where id = $1`, [mal.id]);
+
       const andando = await insere(l.pool, 'pedido_externo', {
         tenant_id: l.T, unidade_id: l.CENTRO, canal: 'cardapio', status: 'novo', numero: 84, cliente_id: s.pessoas.bruna, cliente_nome: 'Bruna Teles', cliente_telefone: FONES.bruna, itens: '[]', total: 30,
       });

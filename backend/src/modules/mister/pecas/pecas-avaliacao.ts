@@ -6,6 +6,7 @@ import { comMotivo } from '../mister-motivo';
 import { cameraNaAvaliacao, propostaDaCameraNaAvaliacao } from './camera-avaliacao';
 import { entregadorNaAvaliacao, propostaDoEntregadorNaAvaliacao } from './entregador-avaliacao';
 import { iaNaAvaliacao, propostaDaIaNaAvaliacao } from './ia-avaliacao';
+import { lixoNaAvaliacao, propostaDoLixoNaAvaliacao } from './lixo-avaliacao';
 import {
   cabeNaMensagem, lugarDaAcao, lugarDaConsulta, motivoDaPeca, pecaDaAcao, pecaDaFerramenta, podeNaPeca, PECAS, preparadaNaPeca, semAcessoNaPeca, TEXTOS_DAS_PECAS, type AcaoDasPecas, type FerramentaDaPeca, type IdDaPeca,
 } from './pecas';
@@ -21,6 +22,7 @@ const DE_TESTE: Record<IdDaPeca, DeTeste> = {
   camera: { ler: cameraNaAvaliacao, propor: propostaDaCameraNaAvaliacao },
   ia: { ler: iaNaAvaliacao, propor: propostaDaIaNaAvaliacao },
   entregador: { ler: entregadorNaAvaliacao, propor: propostaDoEntregadorNaAvaliacao },
+  lixo: { ler: lixoNaAvaliacao, propor: propostaDoLixoNaAvaliacao },
   sugestoes: { ler: sugestoesNaAvaliacao, propor: propostaDaSugestaoNaAvaliacao },
 };
 

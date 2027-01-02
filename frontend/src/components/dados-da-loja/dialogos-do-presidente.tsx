@@ -80,6 +80,7 @@ export function DialogoApagar({ alvo, aberto, aoFechar, aoMudar }: DoDialogo & {
       <p>
         <b>{aberto.titulo}</b>. {aberto.oPedido[0]?.valor}.
       </p>
+      {aberto.tem.atencao && <Faixa tom="aviso">{aberto.tem.atencao}</Faixa>}
       <ParesDe linhas={visto.itens.map((i) => ({ rotulo: i.titulo, valor: i.destino, nota: i.detalhe }))} />
       <p className="font-semibold">Não tem volta. {visto.depois}</p>
       <EscrevaParaConfirmar id="dados-apagar" verbo="apagar" para="apagar" numero={alvo.numero} valor={escrito} aoMudar={setEscrito} aoEnviar={apagar} />

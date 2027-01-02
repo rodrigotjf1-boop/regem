@@ -4,6 +4,7 @@ import { type BancoDasPecas, ligarAoBanco, SO_O_RELOGIO } from './mister-das-pec
 import { provaDaCamera } from './camera-no-mister-pg.teste-spec';
 import { provaDoDeFora } from './entregador-no-mister-pg.teste-spec';
 import { provaDaIa } from './ia-no-mister-pg.teste-spec';
+import { provaDoLixo } from './lixo-no-mister-pg.teste-spec';
 import { provaDoPreparo } from './preparo-no-mister-pg.teste-spec';
 import { provaDasSugestoes } from './sugestoes-no-mister-pg.teste-spec';
 
@@ -41,6 +42,7 @@ descrever('as peças da AG13, no Mister (Postgres)', () => {
   afterEach(() => jest.useRealTimers());
 
   provaDoPreparo(() => banco);
+  provaDoLixo(() => banco);
   provaDaCamera(() => banco);
   provaDaIa(() => banco);
   provaDoDeFora(() => nuvem);

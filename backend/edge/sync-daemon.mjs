@@ -370,6 +370,9 @@ const PUSH_TABLES = [
   { tabela: 'aparelho_parada', cursor: 'updated_at' },
   // A prova da entrada de cada destilado (mig 635): a chave da nota, as fotos, o lote e as duas pessoas, anotados aqui no recebimento.
   { tabela: 'destilado_entrada', cursor: 'updated_at' },
+  // O que a loja respondeu no fim do dia e o alimento doado (mig 673), anotados aqui com ou sem internet.
+  { tabela: 'lixo_resposta', cursor: 'updated_at' },
+  { tabela: 'doacao_alimento', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', cursor: 'atualizado_em' },
   // O "São dois pedidos" do pedido igual (mig 360): confirmado aqui, sobe; a linha tem o id pela chave do pedido.
   { tabela: 'pedido_repetido_ok', cursor: 'updated_at' },
@@ -4088,6 +4091,8 @@ const VOLTA_DA_NUVEM = new Set([
   'salao_na_conta',
   // A foto certa de cada tarefa (mig 654): só a nuvem escreve, só desce.
   'foto_certa',
+  // O ajuste do lixo, o lote que se usa antes e a mudança em teste (mig 673): só a nuvem escreve, só descem.
+  'lixo_ajuste', 'lote_primeiro', 'lixo_mudanca',
   // O "Perdi o celular" (Mister v6, M6c, mig 473): o corte das sessões de uma pessoa — só a nuvem escreve, só desce.
   'sessao_corte',
   // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve

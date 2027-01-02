@@ -33,7 +33,7 @@ import { EtiquetasSecao } from '@/components/estoque/etiquetas-secao';
 import { RecebimentoEmPartes } from '@/components/estoque/recebimento-em-partes';
 import { ValidadesSecao } from '@/components/estoque/validades-secao';
 import { ValidadesERecolhidos } from '@/components/seguranca-alimentos/validades-e-recolhidos';
-import { DesperdicioSecao } from '@/components/estoque/desperdicio-secao';
+import { DesperdicioComOLixo } from '@/components/lixo/desperdicio-com-o-lixo';
 import { VistoriasSecao } from '@/components/estoque/vistorias-secao';
 import { Shell } from '@/components/app-shell/shell';
 import { toast } from '@/lib/toast';
@@ -266,7 +266,7 @@ export default function EstoquePage() {
         {secao === 'etiquetas' && <EtiquetasSecao gerarPara={gerarPara} aoAbrirGerar={esquecerGerarPara} aoMudarEstoque={reload} />}
 
         {/* ---------- DESPERDÍCIO ---------- */}
-        {secao === 'desperdicio' && <DesperdicioSecao itens={itens} aoMudarEstoque={reload} />}
+        {secao === 'desperdicio' && <DesperdicioComOLixo itens={itens} aoMudarEstoque={reload} aoIrParaPedidos={() => setSecao('compras')} />}
 
         {/* ---------- VISTORIAS ---------- */}
         {secao === 'vistorias' && <VistoriasSecao />}

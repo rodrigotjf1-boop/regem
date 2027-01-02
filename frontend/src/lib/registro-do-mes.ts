@@ -4,7 +4,7 @@
 import type { TomDoTopo } from './avaliacoes';
 import { diaCurto, type Tom } from './prazos-pessoas';
 
-export type LugarDoRegistro = 'regem' | 'ifood' | 'google' | LugarDaAnotada;
+export type LugarDoRegistro = 'regem' | 'ifood' | '99food' | 'google' | LugarDaAnotada;
 export type LugarDaAnotada = 'reclame_aqui' | 'consumidor' | 'balcao' | 'telefone' | 'outro';
 /** De onde a linha abre. A `guardada` não abre: dela só ficou a linha. */
 export type TipoDaLinha = 'problema' | 'avaliacao' | 'atendimento' | 'anotada' | 'guardada';

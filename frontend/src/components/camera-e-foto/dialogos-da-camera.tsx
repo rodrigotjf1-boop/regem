@@ -39,7 +39,7 @@ export function PedirAManutencao({ c, loja, voltarPara, aoFechar, aoPedir }: { c
           <Par rotulo="O que se sabe">{descricao}</Par>
           <Par rotulo="Prioridade">Alta</Par>
         </Pares>
-        <Dica>Peça para conferir primeiro a tomada, a fonte e o cabo dela.</Dica>
+        <Dica>{c.parada ? 'Peça para conferir primeiro a tomada, a fonte e o cabo dela.' : 'Peça para conferir no gravador se ela está marcada para gravar e se o disco dele está bom.'}</Dica>
       </div>
     </QuadroDoEnvio>
   );

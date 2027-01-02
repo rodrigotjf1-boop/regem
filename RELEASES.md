@@ -23,6 +23,46 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **O que vai para o lixo, e o que ainda dá para salvar (fase QP3, a última da AG13; 01/01/2027; mig 673, nas duas pontas) — depois do `.exe` 1.30.27; a
+  nuvem vale com o deploy do merge, desligada até `QUANTO_PREPARAR=1` no serviço `regem-api` (a mesma chave do "Quanto preparar"); a parte da loja pede
+  `.zip` e `.exe` (toca `backend/edge/sync-daemon.mjs`).** O computador do Regem na loja não lê essa chave: lá, a pergunta e a doação só aparecem com o
+  ajuste "Também no computador do Regem na loja", da empresa, que nasce desligado e desce pelo sincronismo.
+  **Antes do merge:** a mig 673 na nuvem. A conferência dela devolve 5 linhas, todas com `ok = true`. Na loja ela entra com a atualização: a coluna
+  `desperdicio.origem`, as respostas do fim do dia e as doações (sobem e descem), e o ajuste, o lote que se usa antes e a mudança em teste (só descem).
+  **Estoque › Desperdício (presidente e gerente, só na nuvem):** a parte "O que vai para o lixo" mostra quanto foi no mês, sem contar o dia em que
+  ninguém anotou como dia sem lixo; o que se repete por item, dia da semana e motivo, com a mudança proposta ("Fazer 1,5 kg a menos nas próximas 3
+  terças"), que vale na lista do preparo e depois mostra se valeu; e o que vence em até 1, 2 ou 3 dias e deve sobrar, com "Usar primeiro" (a cozinha
+  recebe na tela dela), "Prato do dia" (leva ao produto no cardápio) e "Doar". Nenhum preço, promoção ou mensagem a cliente muda sozinho.
+  **"O que sobrou hoje?" (quem já registra desperdício; na nuvem e, com o ajuste, na loja):** perto de fechar, a tela pergunta item por item, com o palpite
+  do que foi preparado menos o que saiu: "Guardei com etiqueta", "Foi para o lixo" ou "Não sobrou". O que foi para o lixo entra no Desperdício e baixa o
+  estoque uma vez só; o que foi guardado desconta da lista de amanhã.
+  **"Doações":** o que foi doado, para qual entidade e quando, com as duas confirmações (dentro da validade, na temperatura certa). Sai do estoque e não
+  entra na conta do lixo. Produto vencido não se doa.
+  **A análise, a pergunta, as doações, os avisos e o Mister não dizem quem anotou**, nem para o presidente; a lista de sempre, em "Registros", continua como
+  era. Os reais só saem para quem tem "Ver valores em R$".
+  **Ajustes (Tarefas › Pedidos de produção › Ajustes, grupo "O lixo"; só o presidente):** perguntar no fim do dia, com quantos dias avisar o que vence,
+  oferecer a doação, e o da loja.
+  **Mister:** dois avisos comuns, com botão ("o que vence e deve sobrar" e "o que sobrou hoje"), e a conversa responde o que foi para o lixo no mês e o que
+  está para vencer. **Depois do deploy, com a chave ligada:** rodar a avaliação do Mister no Console (10 perguntas novas, c620 a c629).
+  **Com a chave e o ajuste desligados, nada muda**, na nuvem e na loja. Sem outra variável, sem APK, sem modelo novo na Meta e sem custo fixo. **Falta o sim do
+  dono para a QP-8:** hoje a sobra do dia entra com o motivo "Outro" e a origem dela; com o sim, o motivo próprio é uma linha em `desperdicio/motivos.ts`.
+
+- **Cinco acertos em peças que já estavam no ar (01/01/2027; sem migration) — depois do `.exe` 1.30.27; SÓ DA NUVEM: vale com o deploy do merge, e a loja
+  não instala nada por causa deles.** Nada de `backend/edge` mudou, e não há chave nova: cada um segue a chave da peça em que está.
+  **A licença do fornecedor que vence** (`COMPRAS_PRONTAS=1`, com "Pedir a licença" ligado em Configurações › Compras): o Mister avisa 30 dias antes e no dia em
+  que vence, uma vez cada, ao presidente e ao gerente. O tipo novo aparece em Mister › Avisos e relatórios, na área Compras, e cada um desliga o seu.
+  **A câmera que tem imagem, mas o gravador não grava** (`CAIXA_CONFERIDO=1`): aparece como "Sem gravar" em Relatórios › Cancelamentos de itens › Caixa e câmera,
+  com o pedido de manutenção próprio. O aviso é o da câmera sem imagem, que passa a se chamar "Uma câmera ficou sem imagem ou sem gravar".
+  **O registro do mês conta o iFood e a 99** (`AVALIACOES_COM_RESPOSTA=1`): em Delivery › Avaliações › Registro do mês, entram o pedido de devolução e o
+  cancelamento pedidos pelo aplicativo e a reclamação do chat que a equipe marcou, uma linha por pedido, com o motivo e como acabou. Sem o nome nem o texto do
+  cliente, e o pedido que já tinha avaliação conta uma vez só.
+  **Antes de apagar os dados de quem disse que passou mal** (sem chave): em Configurações › Dados e câmeras, a gaveta do pedido e o diálogo "Apagar os dados"
+  avisam o presidente do dia em que foi e de que apagar tira o que a pessoa contou. É só aviso: o "Apagar" continua valendo. Olha os últimos 5 anos.
+  **O pedido que o entregador de fora não conseguiu entregar** (`ENTREGADOR_DE_FORA=1`): a página do pedido do cliente diz que ele está voltando ou voltou para a
+  loja, sem hora nem código; o atendente conta isso, pede desculpas e chama a equipe, que combina a nova entrega; e o pedido de cancelar vai direto à equipe.
+  Volta ao de sempre quando alguém leva o pedido de novo.
+  Sem variável nova, sem APK e sem modelo novo na Meta.
+
 - **O salário mínimo de 2027 nas conferências do contrato (ERR-2186; 01/01/2027; sem migration) — depois do `.exe` 1.30.27; SÓ DA NUVEM.**
   A vaga CLT, o "Contratar", a convocação e a conta do dia passam a usar o mínimo da data (R$ 1.743,00 desde 01/01/2027), também quando o piso
   cadastrado ficou abaixo dele. O módulo Contratação roda na nuvem: no servidor da loja nada muda, e não há pressa de atualizar por isto.

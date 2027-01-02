@@ -421,6 +421,43 @@ descrever('os avisos das compras no Mister (Postgres)', () => {
     expect(await volta('2027-01-14T17:00')).toEqual([]);
   });
 
+  // ─── A licença que vence ─────────────────────────────────────────────────
+
+  it('a licença de quem vende alimento, perto de vencer: o botão escreve o pedido da nova, e a que não pede ninguém não avisa', async () => {
+    await so();
+    const dia = (d: string): Date => em(`${d}T12:00`);
+    const guardar = (fornecedor: string, validade: string | null, guardada = '2026-11-20') =>
+      inserir(m.daSemente, 'compra_licenca', { tenant_id: T, fornecedor_id: fornecedor, validade, foto_ref: `/api/v1/uploads/${T}/${randomUUID()}.jpg`, guardada_em: dia(guardada), guardada_por: renata.colaboradorId });
+    try {
+      for (const [f, item] of [['mesa', 'bacon'], ['horti', 'alface'], ['litoral', 'cerveja']] as const) await doca.nota(f, '2027-01-11T09:00', [{ item, pediu: 1, veio: 1, custo: 2.25 }]);
+      const velha = await guardar(p.fornecedor.mesa, '2027-01-13', '2026-01-10');
+      await guardar(p.fornecedor.mesa, '2027-01-18'); // a que vale é a última
+      await guardar(p.fornecedor.horti, '2027-02-12'); // faltam 31 dias
+      await guardar(p.fornecedor.litoral, '2027-01-01'); // venceu há mais de uma semana: fica na tela
+      const daLicenca = (ditas: readonly Dita[]): Dita[] => ditas.filter((d) => d.texto.startsWith('📄'));
+
+      expect(daLicenca(await volta('2027-01-12T08:59'))).toEqual([]);
+      const saiu = daLicenca(await volta('2027-01-12T09:00'));
+      expect(quem(saiu)).toEqual(['Bruna', 'Davi', 'Renata']);
+      expect(para(saiu, bruna).texto).toMatch(/^📄 A licença sanitária de Distribuidora Boa Mesa vence em 18\/01 \(loja Centro\)\.\n\n/);
+      expect((await umAviso('licenca')).chave).not.toContain(velha);
+
+      expect(textos(await toca(davi, botao(para(saiu, davi), 'Agora não')))).toEqual(['Combinado. Ela continua em Cadastros › Fornecedores.']);
+      const [recado] = await toca(bruna, botao(para(saiu, bruna), 'Pedir a licença'));
+      expect(recado.texto).toMatch(/^\*Rascunho \d+: .*A sua que temos vale até 18\/01\/2027\. Pode mandar uma foto da nova.*Para mandar, digite \*enviar \d+\*\.$/s);
+      expect([daLicenca(await volta('2027-01-12T09:01')), (await umAviso('licenca')).situacao]).toEqual([[], 'resolvido']);
+      // O dia seguinte é dela para a do hortifrúti, que chega aos 30 dias.
+      expect(textos(daLicenca(await volta('2027-01-13T09:00'))).every((t) => t.includes('Hortifrúti Vale Verde vence em 12/02'))).toBe(true);
+
+      // Com "Pedir a licença" desligado, ninguém é avisado, e o que estava aberto fecha calado.
+      await q('update compra_ajuste set pedir_licenca = false where tenant_id = $1', [T]);
+      expect(daLicenca(await volta('2027-01-13T10:05'))).toEqual([]);
+      expect((await umAviso('licenca')).situacao).toBe('resolvido');
+    } finally {
+      await q('delete from compra_licenca where tenant_id = $1', [T]);
+    }
+  });
+
   // ─── Depois, e só para mim ───────────────────────────────────────────────
 
   it('"Agora não" cala o aviso só para quem tocou, e ele volta na manhã seguinte com o texto desta pessoa', async () => {

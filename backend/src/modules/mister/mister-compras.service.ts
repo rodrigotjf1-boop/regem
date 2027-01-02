@@ -22,7 +22,7 @@ import { somarDias } from '../perfil-cliente/calendario-regra';
 import { enderecoDoApp } from './link-de-conferencia';
 import {
   aContaDoPedido, avisoDasComprasLigado, botoesDasCompras, comprasPodeIrA, ehAvisoDasCompras, ehAvisoDoPrato, leitorDoEscopo, lerBotaoDoAviso, TEXTOS_DO_AVISO_DAS_COMPRAS as A,
-  type AcaoDoAviso, type TipoDasCompras,
+  type AcaoDoAviso, type AssuntoDasCompras as AssuntoDoAviso, type TipoDasCompras,
 } from './mister-avisos-compras';
 import {
   comONomeTodo, dito, ficaComOPresidente, mostrada, oQueDisse, osNumeros, peloNome, qualCobranca, qualCotacao, qualDeles, qualDiferenca, qualFornecedor, qualPedido, qualPreco, umaCotacao, umaDiferenca,
@@ -486,6 +486,10 @@ export class MisterComprasService implements OnModuleInit {
         const { id } = await this.fornecedores.prepararRecado(u, loja, d.fornecedor, { recado: 'hora', pede: d.pede }, agora);
         return this.fechar(a, v, acao, await mostrar([id]));
       }
+      case 'licenca': {
+        const { id } = await this.fornecedores.prepararRecado(u, loja, d.fornecedor, { recado: 'licenca' }, agora);
+        return this.fechar(a, v, acao, await mostrar([id]));
+      }
       case 'falo': {
         for (const id of d.diferencas as string[]) await this.diferencas.falo(u, loja, id, { versao: (await this.diferencas.ver(u, loja, id, agora)).versao }, agora);
         return this.fechar(a, v, acao, A.falo(await this.recebem(e, loja, 'compra_diferenca')));
@@ -515,13 +519,14 @@ export class MisterComprasService implements OnModuleInit {
     return dito;
   }
 
-  /** "Agora não" cala o aviso só para esta pessoa, até a manhã seguinte. A entrega de quem atrasa não volta: a hora combinada segue valendo. */
+  /** "Agora não" cala o aviso só para esta pessoa, até a manhã seguinte. A entrega de quem atrasa e a licença não voltam. */
   private async depois(a: AvisoTocado, e: EscopoDoMister, agora: Date): Promise<string> {
     const { dia, hora } = agoraNaLoja(a.dados.fuso ?? null, agora);
-    const volta = a.dados.assunto === 'atrasa' ? null : { dia: hora < '05:00' ? dia : somarDias(dia, 1), hora: '09:00' };
+    const fica = A.naoVolta[a.dados.assunto as AssuntoDoAviso];
+    const volta = fica ? null : { dia: hora < '05:00' ? dia : somarDias(dia, 1), hora: '09:00' };
     await this.preferencia.calar(e, { escopo: 'caso', alvo: a.id, motivo: 'agora_nao', ate: volta && instanteNaLoja(volta.dia, volta.hora, a.dados.fuso ?? null) });
     await this.preferencia.anotar(e, { sinal: 'adiou', onde: e.naTela ? 'tela' : 'whatsapp', assunto: a.tipo, ref: a.id });
-    return A.depois(volta && quandoPorExtenso(volta, dia));
+    return volta ? A.depois(quandoPorExtenso(volta, dia)) : (fica as string);
   }
 
   private oQueDeuErrado(err: unknown, oQue: string, falhou: string = T.falhou): string {

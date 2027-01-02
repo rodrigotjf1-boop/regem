@@ -43,8 +43,12 @@ export function ritmoDosDias(lido: RitmoLido): RitmoDosDias {
 /** Os dias que servem para este item: os parecidos que entram na conta. O que acabou cedo teve os mesmos pedidos, e serve. */
 export const diasQueServem = (i: Pick<ContaDoItem, 'parecidos'>): string[] => i.parecidos.filter((p) => !p.fora || p.fora.tipo === 'acabou').map((p) => p.dia);
 
-/** Vale a pena ler o ritmo? Só com o item que tem saldo conhecido, já saiu hoje e não espera ordem nenhuma. */
+/**
+ * Vale a pena ler o ritmo? Só com o item que tem saldo conhecido, já saiu hoje e não espera ordem nenhuma. O que alguém mandou não preparar mais
+ * até um lote acabar fica fora: acabar é o que essa pessoa quer.
+ */
 export function podeAcabar(i: ContaDoItem, v: AoVivo): boolean {
+  if (v.lixo?.lotes.has(i.id)) return false;
   const p = oQueTem(i, v);
   return p.tem !== null && p.tem > 0 && p.saiuHoje > 0 && p.aCaminho <= 0 && diasQueServem(i).length >= MINIMO_DE_DIAS;
 }

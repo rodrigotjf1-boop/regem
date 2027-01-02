@@ -2,24 +2,26 @@ import { comODestino, gravarAsRegras, lerAsRegras, regrasDeFabrica, vaiPara, typ
 import type { Executor } from './preparo.comum';
 import type { PRESIDENTE_RECEBE } from './preparo.nomes';
 
-// PEDIDOS DE PRODUÇÃO › AJUSTES › "QUEM RECEBE" (QP4): a mesma escolha de Mister › Avisos e relatórios, dita do jeito desta tela.
+// PEDIDOS DE PRODUÇÃO › AJUSTES › "QUEM RECEBE" (QP4 e QP3): a mesma escolha de Mister › Avisos e relatórios, dita do jeito desta tela.
 
 type PresidenteRecebe = (typeof PRESIDENTE_RECEBE)[number];
 export type QuemRecebe = { gerenteRecebe: boolean; presidenteRecebe: PresidenteRecebe };
 
-const TIPOS = ['preparo_lista', 'preparo_vai_acabar', 'preparo_semana'] as const;
+/** Os que a loja resolve na hora. O presidente só os recebe se escolher, um por um, em Mister › Avisos e relatórios. */
+const DO_GERENTE = ['preparo_lista', 'preparo_vai_acabar', 'lixo_vence', 'lixo_sobrou'] as const;
+const TIPOS = [...DO_GERENTE, 'preparo_semana'] as const;
 type Regras = RegrasDosAvisos<(typeof TIPOS)[number]>;
 
-/** O que a tela mostra. O gerente que recebe um dos dois avisos recebe; o presidente com a lista e o resumo aparece com a lista, que é todo dia. */
+/** O que a tela mostra. O gerente que recebe um destes avisos recebe; o presidente com a lista e o resumo aparece com a lista, que é todo dia. */
 export const quemRecebe = (r: Regras): QuemRecebe => ({
-  gerenteRecebe: vaiPara(r.preparo_lista, 'gerente') || vaiPara(r.preparo_vai_acabar, 'gerente'),
+  gerenteRecebe: DO_GERENTE.some((t) => vaiPara(r[t], 'gerente')),
   presidenteRecebe: vaiPara(r.preparo_lista, 'presidente') ? 'lista' : vaiPara(r.preparo_semana, 'presidente') ? 'semana' : 'nada',
 });
 
 /** As regras depois da escolha. O que a pessoa não escolheu não muda. */
 export function comAEscolha(r: Regras, e: Partial<QuemRecebe>): Regras {
   const depois = { ...r };
-  if (e.gerenteRecebe !== undefined) for (const t of ['preparo_lista', 'preparo_vai_acabar'] as const) depois[t] = comODestino(depois[t], 'gerente', e.gerenteRecebe);
+  if (e.gerenteRecebe !== undefined) for (const t of DO_GERENTE) depois[t] = comODestino(depois[t], 'gerente', e.gerenteRecebe);
   if (e.presidenteRecebe !== undefined) {
     depois.preparo_lista = comODestino(depois.preparo_lista, 'presidente', e.presidenteRecebe === 'lista');
     depois.preparo_semana = comODestino(depois.preparo_semana, 'presidente', e.presidenteRecebe === 'semana');

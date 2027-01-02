@@ -31,6 +31,9 @@ const horaDe = (iso: unknown) =>
 // insumo só (`itemId` vazio). API antiga (sem o campo): pelo insumo, como antes.
 const baixou = (d: any) => (d.baixouEstoque != null ? !!d.baixouEstoque : !!d.itemId);
 
+// A sobra do fim do dia entra como "Outro" e leva a marca de onde veio (mig 673): a tela diz o nome dela.
+const motivoDe = (d: any): string | null => (d.origem === 'sobra_do_dia' ? 'Sobra do dia' : (d.motivo ?? null));
+
 const SITUACOES: Situacao<any>[] = [
   { rotulo: 'Com baixa de estoque', filtro: (d) => baixou(d) },
   { rotulo: 'Só registro', filtro: (d) => !baixou(d), tom: 'aviso' },
@@ -39,7 +42,8 @@ const SITUACOES: Situacao<any>[] = [
 // Aba Desperdício: o que se perdeu no período, com o total em R$ (para quem pode ver valores),
 // filtros por motivo e por quem registrou. O registro novo abre na gaveta. Registro de
 // desperdício não se edita nem se apaga — é a trilha do que saiu do estoque.
-export function DesperdicioSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMudarEstoque: () => void }) {
+// `reler`: muda quando algo foi anotado fora daqui (a pergunta do fim do dia), e a lista lê de novo.
+export function DesperdicioSecao({ itens, aoMudarEstoque, reler = 0 }: { itens: any[]; aoMudarEstoque: () => void; reler?: number }) {
   const [lista, setLista] = useState<any[] | null>(null);
   const [erro, setErro] = useState('');
   const [periodo, setPeriodo] = useState<string>(PERIODO_PADRAO);
@@ -64,15 +68,15 @@ export function DesperdicioSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMu
       setErro(e instanceof Error ? e.message : 'Erro ao carregar os desperdícios');
     }
   }, [periodo]);
-  useEffect(() => { carregar(); }, [carregar]);
+  useEffect(() => { carregar(); }, [carregar, reler]);
 
   if (lista === null) return <SkeletonList rows={5} />;
 
   const b = semAcento(busca);
   const base = lista.filter(
     (d) =>
-      (!b || semAcento(`${d.descricao} ${d.motivo ?? ''}`).includes(b)) &&
-      (!motivo || (d.motivo ?? 'Sem motivo') === motivo) &&
+      (!b || semAcento(`${d.descricao} ${motivoDe(d) ?? ''}`).includes(b)) &&
+      (!motivo || (motivoDe(d) ?? 'Sem motivo') === motivo) &&
       (!quem || (d.registradoPorNome ?? 'Não identificado') === quem),
   );
   const linhas = sit < 0 ? base : base.filter(SITUACOES[sit].filtro);
@@ -94,7 +98,7 @@ export function DesperdicioSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMu
       <Filtros>
         <FiltroBusca id="desperdicio-busca" valor={busca} aoMudar={setBusca} placeholder="Ex.: pão, queijo, queda" />
         <FiltroSelect id="desperdicio-periodo" rotulo="Período" opcoes={PERIODOS} valor={periodo} aoMudar={setPeriodo} />
-        <FiltroSelect id="desperdicio-motivo" rotulo="Motivo" todos="Todos os motivos" opcoes={distintos(lista, (d) => d.motivo ?? 'Sem motivo')} valor={motivo} aoMudar={setMotivo} />
+        <FiltroSelect id="desperdicio-motivo" rotulo="Motivo" todos="Todos os motivos" opcoes={distintos(lista, (d) => motivoDe(d) ?? 'Sem motivo')} valor={motivo} aoMudar={setMotivo} />
         <FiltroSelect id="desperdicio-quem" rotulo="Quem registrou" todos="Todas as pessoas" opcoes={distintos(lista, (d) => d.registradoPorNome ?? 'Não identificado')} valor={quem} aoMudar={setQuem} />
       </Filtros>
 
@@ -112,7 +116,7 @@ export function DesperdicioSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMu
             { titulo: 'O que', celula: (d) => <NomeComApoio nome={d.descricao} apoio={baixou(d) ? 'baixou do estoque' : 'sem vínculo com produto (só registro)'} /> },
             { titulo: 'Quando', celula: (d) => <span className="whitespace-nowrap font-mono">{dataBr(d.data)}{d.createdAt ? <span className={`block text-xs ${texto2}`}>{horaDe(d.createdAt)}</span> : null}</span> },
             { titulo: 'Quantidade', celula: (d) => (d.quantidade != null ? <span className="whitespace-nowrap"><span className="font-mono">{num(d.quantidade)}</span> {d.unidadeMedida ?? ''}</span> : '—') },
-            { titulo: 'Motivo', celula: (d) => d.motivo ?? '—' },
+            { titulo: 'Motivo', celula: (d) => motivoDe(d) ?? '—' },
             ...(verFin ? [{ titulo: 'Perda', celula: (d: any) => (perdaDe(d) ? <span className="whitespace-nowrap font-mono">{brl(perdaDe(d))}</span> : '—') }] : []),
             { titulo: 'Onde · quem', celula: (d) => <>{d.pontoNome ?? '—'}<span className={`block text-xs ${texto2}`}>{d.registradoPorNome ?? 'não identificado'}</span></> },
           ]}
@@ -139,7 +143,7 @@ export function DesperdicioSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMu
             </p>
             <p>
               <b>{ver.quantidade != null ? `${num(ver.quantidade)} ${ver.unidadeMedida ?? ''}` : 'Sem quantidade'}</b>
-              {ver.motivo ? ` · motivo: ${ver.motivo}` : ''}
+              {motivoDe(ver) ? ` · motivo: ${motivoDe(ver)}` : ''}
               {verFin && perdaDe(ver) ? ` · perda de ${brl(perdaDe(ver))}` : ''}
             </p>
             <p className="rounded-md border-l-4 border-info bg-info/10 px-3 py-2">

@@ -96,6 +96,8 @@ import { LojasNosAplicativosModule } from './modules/lojas-nos-aplicativos/lojas
 import { RegrasDoSalaoModule } from './modules/regras-do-salao/regras-do-salao.module';
 import { TreinoEquipeModule } from './modules/treino-equipe/treino-equipe.module';
 import { QuantoPrepararModule } from './modules/quanto-preparar/quanto-preparar.module';
+import { LixoModule } from './modules/lixo/lixo.module';
+import { SobraDoDiaModule } from './modules/sobra-do-dia/sobra-do-dia.module';
 import { EntregadorDeForaModule } from './modules/entregador-de-fora/entregador-de-fora.module';
 import { CameraEFotoModule } from './modules/camera-e-foto/camera-e-foto.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
@@ -246,6 +248,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Tarefas › Pedidos de produção › Preparo de hoje (fases QP1 e QP2, mig 653): quanto fazer de cada item, a prova da conta e as ordens abertas com
       // um toque — tabelas só da nuvem; nasce desligado (`QUANTO_PREPARAR=1`).
       QuantoPrepararModule,
+      // Estoque › Desperdício › O que vai para o lixo (fase QP3, mig 673): o que se repete, a mudança em teste e o que vence antes de ser usado — só na
+      // nuvem, com a mesma chave. A pergunta do fim do dia e a doação são o SobraDoDiaModule, que sobe nos dois lados.
+      LixoModule,
       // Delivery › Painel › Quem leva? › Chamar de fora (fases EF1 e EF2, mig 656): quem da casa chega a tempo, o preço do iFood Sob Demanda, o chamado
       // com o PIN do presidente e as corridas — tabelas só da nuvem; nasce desligado (`ENTREGADOR_DE_FORA=1`).
       EntregadorDeForaModule,
@@ -369,6 +374,7 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
     EtiquetaValidadeModule,
     ProducaoPedidoModule,
     TelaSenhasModule, // a TV de senhas (Cozinha em estações, entrega 4; mig 337)
+    SobraDoDiaModule, // Estoque › Desperdício: o que sobrou no fim do dia e a doação (mig 673), nos dois lados — a loja responde sem internet
     CozinhaModule, // Checklist & registros › Cozinha: as medidas dos equipamentos (mig 622), nos dois lados — a cozinha mede sem internet
     RotuloModule, // a foto do rótulo do insumo (Avisos ao cliente): nos dois lados — no servidor da loja, pede à nuvem
     AvisosNaTelaModule, // os avisos do Mister na tela da loja (F1.4): nos dois lados — no servidor da loja, pede à nuvem

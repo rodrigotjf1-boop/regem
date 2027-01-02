@@ -8,6 +8,16 @@ export const MOTIVOS_DESPERDICIO = ['Validade', 'Preparo', 'Queda', 'Transporte'
 export type MotivoDesperdicio = (typeof MOTIVOS_DESPERDICIO)[number];
 export const MOTIVO_PERDA_CANCELAMENTO: MotivoDesperdicio = 'Cancelamento';
 
+// A SOBRA DO DIA (mig 673): a resposta da pergunta do fim do dia. O motivo gravado é um dos de hoje; quem diz que foi a sobra é a `origem`.
+// Quando o dono aprovar o motivo próprio (QP-8), ponha 'Sobra do dia' na lista acima e troque só a linha de baixo.
+export const MOTIVO_DA_SOBRA: MotivoDesperdicio = 'Outro';
+export const ORIGEM_DA_SOBRA = 'sobra_do_dia';
+export type OrigemDaPerda = typeof ORIGEM_DA_SOBRA;
+export const ROTULO_DA_SOBRA = 'Sobra do dia';
+/** O motivo como a pessoa o lê, na lista e em toda conta do lixo. */
+export const motivoDito = (d: { motivo?: string | null; origem?: string | null }): string =>
+  d.origem === ORIGEM_DA_SOBRA ? ROTULO_DA_SOBRA : (normalizarMotivo(d.motivo) ?? (d.motivo?.trim() || 'Sem motivo'));
+
 // Outras formas de dizer o mesmo: o que o próprio sistema já gravava ("validade", da perda por
 // etiqueta) e os jeitos comuns de escrever.
 const APELIDOS: Record<string, MotivoDesperdicio> = {

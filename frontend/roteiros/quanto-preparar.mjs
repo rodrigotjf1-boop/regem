@@ -14,8 +14,8 @@ import { umaLinha } from './comum.mjs';
 import { comOFoco } from './cozinha.mjs';
 import { alerta, ate, avisou, botao, dormir, focoEm, painel, PAINEIS, semAvisos, sumiu } from './medidas.mjs';
 import {
-  ABRIR, ABRIR_UMA, AJUSTES, CENTRO, comOsAjustes, daLista, DESFAZER, DIA, envios, ITEM, LIGADO, LISTA, MUDAR, NORTE, ordemDe, ordensDe, ORDENS, palco, PREVISTO, R, SALVAR, segurar, servidor, TEM, tocar, vezes,
-  visto,
+  ABRIR, ABRIR_UMA, AJUSTES, AJUSTES_DO_LIXO, CENTRO, comOsAjustes, daLista, DESFAZER, DIA, DO_LIXO, envios, ITEM, LIGADO, LISTA, MUDAR, NORTE, ordemDe, ordensDe, ORDENS, palco, PREVISTO, R, SALVAR, SALVAR_O_LIXO,
+  segurar, servidor, TEM, tocar, vezes, visto,
 } from './quanto-preparar-simulada.mjs';
 
 const DESENHO = R['lista · presidente'];
@@ -62,6 +62,7 @@ export default async function roteiroDoPreparo({ nav, base, ok, foto, larguras }
   await foi(ordensDe({ lista: DESENHO }, doToque(DESENHO)), R['ordens · abertas'], 'abrir as ordens aqui dá o mesmo que o servidor gravou');
   await foi(ordemDe({ lista: DESENHO }, { loja: BROWNIE_NORTE.loja, item: BROWNIE_NORTE.item, quantidade: 16, motivo: 'Grupo ou excursão', soHoje: true }), R['ordem · o brownie'], 'e abrir uma, também');
   await foi({ valores: comOsAjustes(R['ajustes · presidente'], { folga: 15, prontaAs: '11:00' }).valores }, R['ajustes · salvos'], 'gravar os ajustes, também');
+  await foi({ valores: comOsAjustes(DO_LIXO['ajustes · presidente'], { diasAntes: 3, naLoja: true }).valores }, DO_LIXO['ajustes · salvos'], 'e os do lixo');
   ok(!/R\$|custoUnitario|valorTotal/.test(JSON.stringify(R)), 'nenhuma resposta leva valor em reais');
   ok(R['lista · gerente'].lojas.length === 1 && R['lista · gerente'].itens.every((i) => i.loja === NORTE.id), 'o gerente só recebe a loja dele');
 
@@ -164,7 +165,7 @@ export default async function roteiroDoPreparo({ nav, base, ok, foto, larguras }
 
       // os ajustes, com a barra e a pergunta antes de sair
       await irPara(main, 'Ajustes');
-      await mostra(main, ['Pronta às', 'Contar com a chuva e as datas', 'De cada item', 'Mostrar o que tirar do freezer', 'O tamanho do pacote congelado', 'Carne moída, Loja Centro', 'Quem recebe', 'O gerente de cada loja', 'Aviso por aviso, você escolhe em Mister › Avisos e relatórios.', 'O que não muda', 'Sempre uma pessoa', 'Ele diz "ainda não dá"'], `${w}: os ajustes`);
+      await mostra(main, ['Pronta às', 'Contar com a chuva e as datas', 'De cada item', 'Mostrar o que tirar do freezer', 'O tamanho do pacote congelado', 'Carne moída, Loja Centro', 'O lixo', 'Perguntar no fechamento o que sobrou', 'Avisar o que vence antes de ser usado', 'Oferecer a doação', 'Também no computador do Regem na loja', 'Quem recebe', 'O gerente de cada loja', 'Aviso por aviso, você escolhe em Mister › Avisos e relatórios.', 'O que não muda', 'Sempre uma pessoa', 'Ele diz "ainda não dá"'], `${w}: os ajustes`);
       await main.locator('#preparo-ajustes-folga').selectOption('15');
       await mostra(main, ['1 alteração ainda não salva', 'Salvar alterações'], `${w}: a barra dos ajustes`);
       await conferir(page, `${w}: os ajustes com a barra`, botao(main, 'Salvar alterações'), 'main');
@@ -265,7 +266,7 @@ export default async function roteiroDoPreparo({ nav, base, ok, foto, larguras }
         ok((await partes(main).filter({ hasText: 'Ajustes' }).count()) === (gestao ? 1 : 0), `${w}: ${quem} ${gestao ? '' : 'não '}tem os ajustes`);
         if (gestao) {
           await irPara(main, 'Ajustes');
-          await mostra(main, ['Estes ajustes são do presidente', 'Você usa a lista, muda as quantidades e conta o que houve em cada dia.'], `${w}: os ajustes, para o gerente`);
+          await mostra(main, ['Estes ajustes são do presidente', 'Você usa a lista, muda as quantidades, conta o que houve em cada dia e anota o que sobrou.'], `${w}: os ajustes, para o gerente`);
           await conferir(page, `${w}: os ajustes, para o gerente`, main.getByText('Estes ajustes são do presidente'), 'main');
         }
         await fim(t, `${w}: ${quem}`);
@@ -661,6 +662,37 @@ export default async function roteiroDoPreparo({ nav, base, ok, foto, larguras }
     await mostra(main, ['7 ordens para abrir'], 'sair sem salvar leva à outra parte');
     ok(envios(S, SALVAR).length === 2, 'sem gravar nada');
     await fim(t, 'os ajustes');
+  });
+  await parte(async () => {
+    // o grupo "O lixo": outra porta, a mesma barra, e o que uma grava não se perde se a outra falhar
+    const t = await abrir(1280, { S: servidor({ proximas: { [SALVAR_O_LIXO]: [FALHA] } }), caminho: '/ordens-producao?aba=ajustes', espera: '#preparo-ajustes-titulo' });
+    const { page, main, S } = t;
+    const chaveDo = (nome) => main.getByRole('switch', { name: nome, exact: true });
+    const dias = main.locator('#preparo-ajustes-lixoDiasAntes');
+    ok((await dias.locator('option').allTextContents()).join(' | ') === '1 dia antes | 2 dias antes | 3 dias antes' && (await dias.inputValue()) === '2', 'com quantos dias antes: três escolhas, e 2 de fábrica');
+    ok((await chaveDo('Também no computador do Regem na loja').getAttribute('aria-checked')) === 'false', 'no computador da loja, nasce desligado');
+    await dias.selectOption('3');
+    await chaveDo('Também no computador do Regem na loja').click();
+    await main.locator('#preparo-ajustes-folga').selectOption('15');
+    await mostra(main, ['3 alterações ainda não salvas'], 'as duas portas na mesma barra');
+    await botao(main, 'Salvar alterações').click();
+    await mostra(main, ['Não foi possível salvar: tente de novo.', '2 alterações ainda não salvas'], 'a do lixo falhou: a do preparo está gravada, e só as duas ficam por salvar');
+    await semOTrecho(page.locator('body'), DE_DENTRO, 'sem a frase da falha de dentro');
+    await botao(main, 'Salvar alterações').click();
+    ok(await avisou(page, 'Ajustes salvos.'), 'de novo, salva');
+    await foi(() => [envios(S, SALVAR), envios(S, SALVAR_O_LIXO)], [[{ folga: 15 }], [{ diasAntes: 3, naLoja: true }, { diasAntes: 3, naLoja: true }]], 'cada porta recebe só o que é dela, e a do preparo uma vez só');
+    await fim(t, 'os ajustes do lixo');
+  });
+  await parte(async () => {
+    const t = await abrir(1280, { S: servidor({ proximas: { [AJUSTES_DO_LIXO]: [FALHA] } }), caminho: '/ordens-producao?aba=ajustes', espera: '#preparo-ajustes-titulo' });
+    const { page, main } = t;
+    await mostra(main, ['Não consegui ler os ajustes do lixo agora.', 'Pronta às', 'Quem recebe'], 'sem os do lixo, os do preparo continuam');
+    await semOTrecho(main, 'Perguntar no fechamento o que sobrou', 'e o grupo que não leu não aparece com valor inventado');
+    await main.locator('#preparo-ajustes-folga').selectOption('15');
+    await botao(main, 'Tentar de novo').click();
+    await mostra(main, ['Perguntar no fechamento o que sobrou', '1 alteração ainda não salva'], 'de novo, o grupo entra, e o que estava por salvar fica');
+    await conferir(page, 'os ajustes com o grupo que chegou depois', main.locator('#preparo-ajustes-lixoDiasAntes'), 'main');
+    await fim(t, 'os ajustes do lixo sem resposta');
   });
   await parte(async () => {
     // o endereço da parte que a pessoa não tem abre a de sempre

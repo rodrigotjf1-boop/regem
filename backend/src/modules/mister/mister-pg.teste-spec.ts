@@ -5080,6 +5080,16 @@ export function testesDoMisterComPostgres(): void {
         c594: { assuntoDaConferencia: 'cameras', qual: 'salão' },
         c595: { assuntoDaConferencia: 'cameras', qual: 'balcão' },
         c597: { assuntoDaConferencia: 'ligar' },
+        // QP3: o que vai para o lixo. Sem assunto, o mês. O resto é "do resto não sobrou nada", dito pela pessoa.
+        c621: { assuntoDoLixo: 'mes' },
+        c622: { assuntoDoLixo: 'mes', qualItem: 'creme branco' },
+        c623: { assuntoDoLixo: 'vence' },
+        c624: { assuntoDoLixo: 'vence', qualItem: 'frango desfiado' },
+        c625: { acao: 'lixo_primeiro', doLixo: { qualItem: 'filé' } },
+        c626: { acao: 'lixo_sobra', doLixo: { sobras: [{ qualItem: 'hambúrguer', paraOnde: 'guardado', quanto: 14 }], todosOsOutros: 'nada' } },
+        c627: { acao: 'lixo_testar', doLixo: { qualItem: 'molho da casa' } },
+        c628: { assuntoDoLixo: 'mes' },
+        c629: { assuntoDoLixo: 'vence', qualItem: 'filé' },
         // AG5: o que os outros sistemas viram. O c619 é recusado: a categoria pausada não volta religando o item.
         c610: { assuntoDeFora: 'ifood' },
         c611: { assuntoDeFora: 'tv' },

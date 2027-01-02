@@ -75,6 +75,31 @@ export function provaDoApagarPelaTela(url: () => string): void {
       expect(depois.aconteceu.slice(-2).map((e) => e.texto)).toEqual(['Você: os dados saíram', 'A resposta foi, pelo WhatsApp da loja']);
     });
 
+    it('quem disse que passou mal: a gaveta avisa antes, sem impedir; outro tipo de caso, o de outra pessoa e o de mais de 5 anos não avisam', async () => {
+      const p = await pronto();
+      const SINAL = JSON.stringify([{ codigo: 'passou_mal', nivel: 1, texto: 'passou mal', em: '2027-05-10T02:30:00Z' }]);
+      const caso = (telefone: string, criado_em: string, sinais: string | null = SINAL) =>
+        insere(l.pool, 'atendimento_chamado', { tenant_id: l.T, unidade_id: l.CENTRO, tipo: 'reclamacao', status: 'resolvido', telefone, mensagem: 'passei mal com o lanche', sinais, criado_em });
+      await caso(p.telefone, '2027-05-12T15:00:00Z', null);
+      await caso(celular(), '2027-05-12T15:00:00Z');
+      await caso(p.telefone, '2020-05-12T15:00:00Z');
+      const sem = await aGaveta(p.id);
+      expect(sem.tem).toMatchObject({ aviso: null, atencao: null });
+
+      // 02:30 em UTC ainda é a noite de 09/05 na loja.
+      await caso(p.telefone, '2027-05-10T02:30:00Z');
+      const com = await aGaveta(p.id);
+      expect(com.tem.aviso).toBeNull();
+      expect(com.tem.atencao).toBe(f.antesDeApagarASaude(1, '2027-05-09', '2027-05-19'));
+      expect(com.tem.atencao).toMatch(/^Em 09\/05, esta pessoa disse que passou mal\. .*fale com o advogado antes\.$/);
+      expect(com.acoes).toContain('apagar');
+
+      // Quem decide é o presidente: com o aviso na tela, o apagar segue o mesmo.
+      await apagar(p.id, await corpo(p.id));
+      expect((await aGaveta(p.id)).tem.atencao).toBeNull();
+      expect(await l.q(`select count(*)::int as n from atendimento_chamado where tenant_id = $1 and telefone = $2`, [l.T, p.telefone])).toEqual([{ n: 0 }]);
+    });
+
     it('nem a trilha, nem "o que aconteceu", nem o pedido guardam o nome, o telefone ou a resposta', async () => {
       const p = await pronto({ cashback: 3 });
       await apagar(p.id, await corpo(p.id));
