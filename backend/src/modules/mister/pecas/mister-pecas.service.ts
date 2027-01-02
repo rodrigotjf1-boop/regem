@@ -10,6 +10,7 @@ import { codigoDoErro } from '../../governo/governo.comum';
 import { CameraPeloMisterService } from '../../camera-e-foto/camera-pelo-mister.service';
 import { EntregadorPeloMisterService } from '../../entregador-de-fora/entregador-pelo-mister.service';
 import { IaPeloMisterService } from '../../ia-do-dono/ia-pelo-mister.service';
+import { LixoPeloMisterService } from '../../lixo/lixo-pelo-mister.service';
 import { aFraseDaRecusa } from '../../manutencao-nuvem/mister/manutencao-pelo-mister.service';
 import { PreparoPeloMisterService } from '../../quanto-preparar/preparo-pelo-mister.service';
 import { ENDERECO_DO_REGEMCAST } from '../de-fora/catalogo';
@@ -43,7 +44,7 @@ import { botaoGravado, lerBotaoDaPeca, PREFIXO_DAS_PECAS, saiuDaPeca } from './p
 //  • O toque no botão de um aviso faz o que a mensagem mostrou, com o acesso de agora. O que mudou de lá para cá quem diz é a área, sem fazer nada.
 
 /** O serviço de cada área. */
-const SERVICOS: Record<IdDaPeca, Type<AreaPeloMister>> = { preparo: PreparoPeloMisterService, camera: CameraPeloMisterService, ia: IaPeloMisterService, entregador: EntregadorPeloMisterService, sugestoes: ForaPeloMisterService };
+const SERVICOS: Record<IdDaPeca, Type<AreaPeloMister>> = { preparo: PreparoPeloMisterService, camera: CameraPeloMisterService, ia: IaPeloMisterService, entregador: EntregadorPeloMisterService, lixo: LixoPeloMisterService, sugestoes: ForaPeloMisterService };
 
 /** O outro sistema que um botão abre. O endereço nunca vem do que está gravado. */
 const OUTROS_SISTEMAS = { regemcast: { titulo: 'Abrir o RegemCast', url: ENDERECO_DO_REGEMCAST } } as const;

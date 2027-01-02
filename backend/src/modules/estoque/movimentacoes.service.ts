@@ -599,6 +599,7 @@ export class MovimentacoesService {
       else if (x.ref_tipo === 'saldo_contado') texto = 'Acerto pelo saldo contado';
       else if (x.ref_tipo === 'producao') texto = 'Produção';
       else if (x.ref_tipo === 'desperdicio') texto = 'Perda (desperdício)';
+      else if (x.ref_tipo === 'doacao') texto = 'Doação';
       else if (x.ref_tipo === 'ajuste') texto = 'Importação por planilha';
       else if (x.ref_tipo === 'correcao_nota') texto = 'Correção de nota (suporte do Regem)';
       out.set(String(x.id), { texto, contado: x.contado == null ? null : Number(x.contado) });

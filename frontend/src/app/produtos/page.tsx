@@ -85,6 +85,18 @@ export default function ProdutosPage() {
     setSoSemDescricao(new URLSearchParams(window.location.search).get('falta') === 'descricao');
     if (pedida === 'bebida' && podeVer) setAba('bebida');
   }, []);
+  // O "prato do dia" de Estoque › Desperdício abre o produto: `/produtos?produto=<id>`, uma vez, quando a lista chega.
+  const pedido = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (pedido.current === undefined) pedido.current = new URLSearchParams(window.location.search).get('produto');
+    const id = pedido.current;
+    if (!id || !(produtos as any[] | null)?.some((p) => p.id === id)) return;
+    pedido.current = null;
+    window.history.replaceState(null, '', '/produtos');
+    void editar(id);
+    // Só quando a lista chega: `editar` é desta mesma tela.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [produtos]);
   const [formAberto, setFormAberto] = useState(false); // cadastro/edição em modal
   const [modalAba, setModalAba] = useState<'info' | 'complementos' | 'disponibilidade'>('info');
   const [catSel, setCatSel] = useState<string>(''); // categoria selecionada (filtra a grade)

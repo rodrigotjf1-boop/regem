@@ -241,7 +241,8 @@ import { FOLGA_DEPOIS_DO_PIX_MIN, querPagarNoPix } from '../../common/pagamento-
 import { cartaoDoCliente } from '../perfil-cliente/cartao-do-cliente';
 import { CIENCIA_NA_CONVERSA, faltaACiencia } from '../perfil-cliente/ciencia-no-pedido';
 import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
-import { acompanharPedido, basePublicaDoApp, type Acompanhar } from '../whatsapp/acompanhar-pedido';
+import { acompanharPedido, basePublicaDoApp, situacaoComAVolta, type Acompanhar } from '../whatsapp/acompanhar-pedido';
+import { pedidosQueVoltaram } from '../entregador-de-fora/corrida-do-pedido.leitura';
 import { entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
 import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
 import { prontoAvisadoPeloRegem } from '../cuidados-anotaai/pronto-do-anotaai';
@@ -819,6 +820,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return null;
     });
     const bebida = ehChaveDoChat(ctx.conversa.chave) ? '' : linhaDaBebida(menu);
+    // "Cadê meu pedido?" com a previsão real (26/11): as horas, quem entrega, a vez do cliente e o link de acompanhar.
+    const acompanhar = feito ? await this.acompanharDoFeito(ctx.cfg.tenantId, feito.ped) : null;
     return {
       ...(chaveDaMemoria ? { chaveDaMemoria } : {}),
       ...(bebida ? { bebidaAlcoolica: bebida } : {}),
@@ -857,10 +860,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ? {
             pedidoFeito: {
               // O "novo" de que o cliente já recebeu "pedido aceito" é "em produção" aqui também (a mesma regra do "cadê meu pedido?").
-              ...visaoDoPedidoFeito(feito.p, this.situacaoDoFeito(ctx, feito), lerMudanca(c?.mudanca), lerMudancaQueEspera(c?.mudanca)),
+              ...visaoDoPedidoFeito(feito.p, situacaoComAVolta(acompanhar, this.situacaoDoFeito(ctx, feito)), lerMudanca(c?.mudanca), lerMudancaQueEspera(c?.mudanca)),
               pagamento: pagamentoDoPedidoFeito(feito.ped, feito.p),
-              // "Cadê meu pedido?" com a previsão real (26/11): as horas, quem entrega, a vez do cliente e o link de acompanhar.
-              ...(await this.acompanharDoFeito(ctx.cfg.tenantId, feito.ped).then((a) => (a ? { acompanhar: a } : {}))),
+              ...(acompanhar ? { acompanhar } : {}),
             },
           }
         : {}),
@@ -1376,7 +1378,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const numero = f.p.numero ?? '';
     const a = await this.acompanharDoFeito(tenantId, f.ped);
     const contato = a?.contatoDoEntregador ?? null;
-    if (!/n[aã]o\s+(vou|vamos|irei|poderei|consigo)\s+(receber|estar)/i.test(dito)) {
+    // O que o entregador de fora não conseguiu entregar (mig 656) já não está na rua: não há quem avisar nem o que perguntar.
+    const voltou = !!a?.naoFoiEntregue;
+    if (!voltou && !/n[aã]o\s+(vou|vamos|irei|poderei|consigo)\s+(receber|estar)/i.test(dito)) {
       return recusa(
         'em_rota',
         `O pedido nº ${numero} já saiu para entrega${a?.chegaPorVoltaDe ? ` e deve chegar por volta de ${a.chegaPorVoltaDe}` : ''}: como já está na rua, o cancelamento agora é com a equipe da loja.`,
@@ -1388,19 +1392,25 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         },
       );
     }
-    const motivo = `o cliente diz que não vai receber o pedido nº ${numero}, que já saiu para entrega`;
-    const aviso = await avisarEntregador(this.db, {
-      tenantId,
-      pedidoId: f.p.id,
-      origem: 'atendimento',
-      motivo: 'outro',
-      texto: textoDoNaoVaiReceber(numero),
-    }).catch((e: any) => {
-      this.logger.warn(`aviso "não vai receber" ao entregador do pedido ${f.p.id}: ${e?.message ?? e}`);
-      return { estado: 'fora' as const, id: undefined };
-    });
+    const motivo = voltou
+      ? `o cliente quer cancelar o pedido nº ${numero}, que o entregador de fora não conseguiu entregar`
+      : `o cliente diz que não vai receber o pedido nº ${numero}, que já saiu para entrega`;
+    const aviso = voltou
+      ? { estado: 'fora' as const, id: undefined }
+      : await avisarEntregador(this.db, {
+          tenantId,
+          pedidoId: f.p.id,
+          origem: 'atendimento',
+          motivo: 'outro',
+          texto: textoDoNaoVaiReceber(numero),
+        }).catch((e: any) => {
+          this.logger.warn(`aviso "não vai receber" ao entregador do pedido ${f.p.id}: ${e?.message ?? e}`);
+          return { estado: 'fora' as const, id: undefined };
+        });
     const avisou = aviso.estado === 'avisado';
-    const jaFez = avisou
+    const jaFez = voltou
+      ? 'só passei para a equipe. Falta cancelar e, se foi pago, devolver'
+      : avisou
       ? 'avisei o entregador pelo app para segurar e aguardar a loja'
       : aviso.estado === 'sem_app'
         ? 'deixei o recado no app do entregador, mas o app dele não está aberto. Falta ligar para ele segurar e aguardar a loja'
@@ -1430,10 +1440,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     return {
       ok: true,
       numero,
-      emRota: true,
+      emRota: !voltou,
       avisouEntregador: avisou,
       chamouEquipe: !!chamado,
-      orientacao: avisou
+      orientacao: voltou
+        ? 'Diga, com um pedido de desculpas, que o entregador não conseguiu entregar e que você passou o cancelamento para a equipe da loja, que responde aqui.'
+        : avisou
         ? 'Diga que já avisou o entregador pelo app para ele não seguir à toa e que passou o cancelamento para a equipe da loja, que responde aqui.'
         : // LIC-758 (.f65): sem o "não diga que avisou" — o avisouEntregador = false já está no dado.
           'Diga que passou o cancelamento para a equipe da loja, que avisa o entregador e responde aqui.',
@@ -1657,6 +1669,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       // O aviso "chegando" (F6 da 10ª rodada, 03/12): sai sozinho só com o app do entregador ligado e em rota. Nunca rejeita.
       const avisoDeChegada = (await avisoDeChegadaDosPedidos(this.db, tenantId, [ped])).get(String(ped.id)) ?? null;
       const prontoAvisado = (await prontoAvisadoPeloRegem(this.db, tenantId, [ped])).has(String(ped.id));
+      // O que voltou com o entregador de fora (mig 656): no Painel segue em rota. Nunca rejeita.
+      const volta = daLoja ? ((await pedidosQueVoltaram(this.db, tenantId, [String(ped.id)])).get(String(ped.id)) ?? null) : null;
       return acompanharPedido(ped, {
         basePublica: basePublicaDoApp(),
         chegaPorVoltaDe: chega,
@@ -1664,6 +1678,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         prazo,
         avisoDeChegada,
         prontoAvisado,
+        volta,
         ...(doEntregador ?? {}),
         ...(vezNaoLida ? { contatoDoEntregador: null } : {}),
       });

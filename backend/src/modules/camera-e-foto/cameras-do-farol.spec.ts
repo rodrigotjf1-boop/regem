@@ -1,6 +1,6 @@
 import { relogioDaLoja } from '../cozinha/cozinha-contas';
 import {
-  aCameraNaTela, asCamerasQueVieram, cameraDoCaixa, comecoDaParada, comOComecoDaParada, lugarDaCamera, pedidoDaCamera, placaDaCamera, quedasDaSemana, sempreNaMesmaHora, situacaoDaCamera, type CameraDoFarol,
+  aCameraNaTela, asCamerasQueVieram, cameraDoCaixa, comecoDaParada, comOComecoDaParada, comOComecoSemGravar, lugarDaCamera, pedidoDaCamera, placaDaCamera, quedasDaSemana, sempreNaMesmaHora, situacaoDaCamera, type CameraDoFarol,
 } from './cameras-do-farol';
 import { CONTRATO } from './o-farol.teste-spec';
 
@@ -62,11 +62,17 @@ describe('a resposta do Farol', () => {
 
 describe('a situação de cada câmera, na ordem do que se perde', () => {
   it('sem imagem vence o relógio, que vence a placa; a que ninguém viu ainda não está "funcionando"', () => {
-    expect(situacaoDaCamera({ imagem: 'sem', relogioS: 420 }, 'falta')).toBe('parada');
-    expect(situacaoDaCamera({ imagem: 'com', relogioS: 420 }, 'falta')).toBe('relogio');
-    expect(situacaoDaCamera({ imagem: 'com', relogioS: 30 }, 'falta')).toBe('placa');
-    expect(situacaoDaCamera({ imagem: 'nao_sei', relogioS: null }, 'posta')).toBe('nao_sei');
-    expect(situacaoDaCamera({ imagem: 'com', relogioS: null }, 'nao_pede')).toBe('ok');
+    expect(situacaoDaCamera({ imagem: 'sem', relogioS: 420 }, 'falta', AGORA)).toBe('parada');
+    expect(situacaoDaCamera({ imagem: 'com', relogioS: 420 }, 'falta', AGORA)).toBe('relogio');
+    expect(situacaoDaCamera({ imagem: 'com', relogioS: 30 }, 'falta', AGORA)).toBe('placa');
+    expect(situacaoDaCamera({ imagem: 'nao_sei', relogioS: null }, 'posta', AGORA)).toBe('nao_sei');
+    expect(situacaoDaCamera({ imagem: 'com', relogioS: null }, 'nao_pede', AGORA)).toBe('ok');
+  });
+  it('a que tem imagem e o gravador não grava vem logo depois da parada; sem medida, ou com a velha, não se diz', () => {
+    const gravacao = { ms: null, medidaEm: AGORA - 3_600_000 };
+    expect(situacaoDaCamera({ imagem: 'sem', relogioS: 0, gravacao }, 'posta', AGORA)).toBe('parada');
+    for (const imagem of ['com', 'nao_sei'] as const) expect(situacaoDaCamera({ imagem, relogioS: 420, gravacao }, 'falta', AGORA)).toBe('nao_grava');
+    for (const outra of [null, undefined, { ms: 60_000, medidaEm: AGORA }, { ms: null, medidaEm: AGORA - 4 * 86_400_000 }]) expect(situacaoDaCamera({ imagem: 'com', relogioS: 0, gravacao: outra }, 'posta', AGORA)).toBe('ok');
   });
   it('a placa: a câmera do caixa precisa sempre; nas outras, vale o que a loja contou em Câmeras', () => {
     const placas = (...l: string[]) => ({ ...DA_LOJA, placas: l.map((lugar) => ({ lugar, postaEm: '2027-06-20' })) });
@@ -147,7 +153,28 @@ describe('a mesma parada, de uma leitura para a outra', () => {
   });
 });
 
+describe('a que não grava, de uma leitura para a outra', () => {
+  const medida = (ms: number | null, dia: string) => camera({ gravacao: { ms, medidaEm: naLoja(dia, '06:00') } });
+  const depois = (...leituras: CameraDoFarol[]): number | null | undefined => leituras.reduce<CameraDoFarol[]>((antes, c) => comOComecoSemGravar(antes, [c]), [])[0].semGravarEm;
+  it('o episódio começa na primeira medida vazia e é um só até o gravador ter gravação dela', () => {
+    expect(depois(medida(null, '2027-07-09'), medida(null, '2027-07-10'), medida(null, HOJE))).toBe(naLoja('2027-07-09', '06:00'));
+    // Sem medida não se sabe: o de antes fica.
+    expect(depois(medida(null, '2027-07-09'), camera({ gravacao: null }), medida(null, HOJE))).toBe(naLoja('2027-07-09', '06:00'));
+    expect(depois(medida(null, '2027-07-09'), medida(3_600_000, '2027-07-10'))).toBeNull();
+    expect(depois(medida(null, '2027-07-09'), medida(3_600_000, '2027-07-10'), medida(null, HOJE))).toBe(naLoja(HOJE, '06:00'));
+    expect(depois(camera())).toBeNull();
+  });
+});
+
 describe('a câmera na tela', () => {
+  it('a que não grava: com imagem, sem parada, e o pedido de manutenção diz o que é', () => {
+    const c = camera({ nome: 'Estoque', canal: 6, gravacao: { ms: null, medidaEm: naLoja(HOJE, '06:12') } });
+    const na = tela(c);
+    expect(na).toMatchObject({ situacao: 'nao_grava', parada: null, vista: 'hoje, às 09:59', gravacao: { guarda: null, em: 'hoje, às 06:12' } });
+    expect(pedidoDaCamera(c, na)).toEqual({
+      titulo: 'Câmera sem gravar: Estoque', descricao: 'Com imagem, e o gravador não tem nenhuma gravação dela. Medido hoje, às 06:12.', equipamentoRef: 'Câmera 6 (Estoque)', prioridade: 'alta',
+    });
+  });
   it('parada: desde quando, quantas vezes, e o pedido de manutenção pronto', () => {
     const c = camera({ nome: 'Estoque', canal: 6, imagem: 'sem', vistaEm: naLoja('2027-07-10', '00:59'), semImagemDesde: naLoja('2027-07-10', '01:00'), quedas: [naLoja('2027-07-10', '01:00'), naLoja('2027-07-08', '01:00'), naLoja('2027-07-07', '02:00')] });
     const na = tela(c);

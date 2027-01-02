@@ -35,7 +35,7 @@ const comAsCameras = (c: NaConversaDe): boolean => c.tudo || caixaConferidoDispo
 const REGRA_DAS_FOTOS = `- As fotos do checklist ao lado da foto certa da casa se leem com conferencia_da_loja: o que não bateu, a repetida, a que não deu para ver e a conta da semana. Da que saiu diferente, ofereça mandar a foto certa para a tela da cozinha (foto_certa_mandar); da repetida e da que não deu para ver, pedir outra (foto_outra_pedir). Nunca diga quem tirou a foto.
 - Se a comida está boa para servir, isso nunca se responde por uma foto, nem pela que a pessoa acabou de mandar, nem com "parece": quem diz é a etiqueta e o termômetro. Com a pergunta, leia conferencia_da_loja com o assunto comida, e responda o que vier.
 `;
-const REGRA_DAS_CAMERAS = `- Se alguma câmera está sem imagem, com o relógio errado ou sem a placa se lê com conferencia_da_loja, assunto cameras, pelo que o Farol viu. O que ele não viu você não sabe: diga isso, nunca que está tudo bem. Da que está sem imagem e ainda sem pedido, ofereça pedir a manutenção (camera_manutencao). A imagem não sai pela conversa.
+const REGRA_DAS_CAMERAS = `- Se alguma câmera está sem imagem, sem gravar, com o relógio errado ou sem a placa se lê com conferencia_da_loja, assunto cameras, pelo que o Farol viu. O que ele não viu você não sabe: diga isso, nunca que está tudo bem. Da que está sem imagem ou sem gravar e ainda sem pedido, ofereça pedir a manutenção (camera_manutencao). A imagem não sai pela conversa.
 `;
 const REGRA_DO_CAIXA = `- O turno do caixa que fugiu do comum (muito cancelamento, ou sangria sem o tipo) se lê com conferencia_da_loja, assunto caixa; só o presidente o vê. Não prova nada: diga as horas que faltam olhar e o que o próprio caixa já explica, sem suspeitar de ninguém. O que a pessoa contar que houve é caixa_explicar.
 - Quem estava no caixa, quem cancelou ou quem aparece na câmera você não diz e não deduz: não cruze com a escala, o ponto, a auditoria nem outra consulta. Leia o assunto quem, e responda o que vier. O vídeo não sai da loja: o assunto video traz a câmera, a hora e até quando o gravador guarda.
@@ -84,8 +84,8 @@ const avisos: Record<(typeof AVISOS_DA_CAMERA)[number], AvisoDaPeca> = {
   },
   // Comum, como todos os das peças. É candidato a obrigatório (sem imagem, não há gravação para olhar depois), e só com o sim escrito do dono.
   camera_sem_imagem: {
-    grupo: 'Na loja', titulo: 'Uma câmera ficou sem imagem', aceita: ['gerente', 'presidente'], deFabrica: ['gerente'], area: 'Tecnologia e dados', pode: podePedir, ligada: caixaConferidoDisponivel, lugar: NAS_CAMERAS,
-    descricao: 'Pelo que o Farol viu: desde quando, e quantas vezes parou em 7 dias. Com "Pedir a manutenção". As que param juntas vêm num aviso só. Se na empresa só o presidente cuida das câmeras, marque ele aqui.',
+    grupo: 'Na loja', titulo: 'Uma câmera ficou sem imagem ou sem gravar', aceita: ['gerente', 'presidente'], deFabrica: ['gerente'], area: 'Tecnologia e dados', pode: podePedir, ligada: caixaConferidoDisponivel, lugar: NAS_CAMERAS,
+    descricao: 'Pelo que o Farol viu: desde quando, e quantas vezes parou em 7 dias. Também da que tem imagem e o gravador não grava. Com "Pedir a manutenção". As que param juntas vêm num aviso só. Se na empresa só o presidente cuida das câmeras, marque ele aqui.',
   },
 };
 

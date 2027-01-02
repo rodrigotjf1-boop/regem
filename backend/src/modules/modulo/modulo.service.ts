@@ -20,6 +20,7 @@ import { padraoPorFotoDisponivel } from '../../common/padrao-por-foto';
 import { lucroDoPratoLigado } from '../../common/lucro-do-prato';
 import { entregadorDeForaLigado } from '../../common/entregador-de-fora';
 import { quantoPrepararLigado } from '../../common/quanto-preparar';
+import { lerLixoAqui } from '../sobra-do-dia/lixo-ajuste';
 import { misterAutorizacoesLigado } from '../../common/mister-autorizacoes';
 import { pacoteDisponivel } from '../pacote-contador/pacote.comum';
 import { prazosParaEla } from '../prazos-pessoas/prazos-pessoas.comum';
@@ -260,6 +261,12 @@ export class ModuloService {
     if (user.categoria === 'gerente' && iaDoDonoAberta()) out.ia_do_dono = true;
     // Quanto preparar (mig 653): com ele, Tarefas › Pedidos de produção ganha "Preparo de hoje", "Previsto e real" e "Ajustes".
     if ((user.categoria === 'presidente' || podeAcessar(user.permissoes, 'producao_kds')) && quantoPrepararLigado()) out.quanto_preparar = true;
+    // O lixo (mig 673): com a chave, Estoque › Desperdício ganha "O que vai para o lixo", da gestão; a pergunta do fim do dia e a doação aparecem para
+    // quem registra desperdício, também no computador do Regem na loja quando a empresa liga. Sem uma e sem o outro, a resposta é a de sempre.
+    if (podeAcessar(user.permissoes, 'desperdicio') || user.categoria === 'presidente') {
+      if (['presidente', 'gerente'].includes(user.categoria) && quantoPrepararLigado()) out.o_lixo = true;
+      if ((await lerLixoAqui(this.db, user.tenantId)).existe) out.sobra_do_dia = true;
+    }
     // O entregador de fora (mig 656): com ele, o Painel do Delivery ganha "Chamar de fora", Entregadores ganha "De fora", e os relatórios e os
     // ajustes, as partes dele.
     if ((user.categoria === 'presidente' || podeAcessar(user.permissoes, 'delivery')) && entregadorDeForaLigado()) out.entregador_de_fora = true;

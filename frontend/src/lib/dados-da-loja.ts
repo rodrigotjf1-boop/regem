@@ -117,7 +117,8 @@ export interface PedidoAberto {
     codigo: CodigoValendo | null;
   };
   prazo: LinhaDeDados[];
-  tem: { titulo: string; itens: ItemDaLista[]; aviso: string | null };
+  /** `aviso`: por que ainda não dá para apagar. `atencao`: dá, mas há algo a saber antes. */
+  tem: { titulo: string; itens: ItemDaLista[]; aviso: string | null; atencao?: string | null };
   contagem: Record<string, number> | null;
   aconteceu: { quando: string; texto: string }[];
   acoes: AcaoDoPedido[];

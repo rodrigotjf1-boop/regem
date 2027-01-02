@@ -132,7 +132,7 @@ const DO_APP = {
   'GET /distribuicao/me': (S) => ({ sub: 'u1', nome: 'Suporte do Teste', perfil: S.doConsole }),
   // A página do cliente: o pedido na rua, com quem traz.
   [PAGINA]: (S) => ({
-    numero: 310, status: 'despachado', statusLabel: 'saiu para entrega', entregador: null, destino: null, parada: null, etaMin: null, codigoEntrega: null, rota: null, deFora: S.pagina,
+    numero: 310, status: 'despachado', statusLabel: 'saiu para entrega', entregador: null, destino: null, parada: null, etaMin: null, codigoEntrega: null, rota: null, deFora: S.pagina, ...(S.volta ? { volta: S.volta, statusLabel: 'voltou para a loja' } : {}),
   }),
 };
 

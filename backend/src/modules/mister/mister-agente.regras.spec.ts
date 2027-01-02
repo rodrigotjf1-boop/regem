@@ -342,6 +342,8 @@ describe('Mister — o que o modelo recebe', () => {
       'assistentes_de_ia',
       // O entregador de fora, fase EF4: só vai à IA com `ENTREGADOR_DE_FORA=1`.
       'entregador_de_fora',
+      // O que vai para o lixo, fase QP3: só vai à IA com `QUANTO_PREPARAR=1`.
+      'ver_o_lixo',
       // O que os outros sistemas viram (AG5): só vai à IA com `SUGESTOES_DE_FORA=1`.
       'ver_outros_sistemas',
       // Pacote do contador, fase P5 (30/12): só vai à IA com `PACOTE_DO_CONTADOR=1`.

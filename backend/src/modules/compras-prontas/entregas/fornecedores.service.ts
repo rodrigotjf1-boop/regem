@@ -108,6 +108,12 @@ export class FornecedoresDasComprasService {
     return (await this.vistas(this.db, tenantId, [loja], agora)).filter((v) => v.situacoes.includes('atrasa') && !!v.f.entrega?.entregaAs);
   }
 
+  /** Os que entregaram nestes meses e têm a licença guardada a vencer, ou vencida, para o aviso. Com "Pedir a licença" desligado, nenhum. */
+  async comLicencaVencendo(tenantId: string, lojas: readonly Loja[], agora = new Date()): Promise<Vista[]> {
+    exigirLigada();
+    return (await this.vistas(this.db, tenantId, lojas, agora)).filter((v) => v.situacoes.includes('licenca') && !!v.licenca.validade && v.entregas.length > 0);
+  }
+
   // ─── A ficha: se é alimento, e por que a loja compra dele ──────────────────
 
   async mudarFicha(u: AuthUser, unidade: string | null, id: string, corpo: unknown, agora = new Date()): Promise<FornecedorNaGaveta> {

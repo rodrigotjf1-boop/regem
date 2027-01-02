@@ -146,6 +146,7 @@ export function tituloDaLinha(l: Pick<LinhaDoMovimento, 'tipo' | 'origem'>): str
   if (e === 'contado') return 'Acerto pelo saldo contado';
   if (l.origem === 'producao') return l.tipo === 'entrada' ? 'Entrada pela produção' : 'Saída pela produção';
   if (l.origem === 'desperdicio') return 'Perda (desperdício)';
+  if (l.origem === 'doacao') return 'Doação';
   if (l.tipo === 'entrada') return 'Entrada lançada à mão';
   if (l.tipo === 'saida') return 'Saída lançada à mão';
   return 'Ajuste lançado à mão';

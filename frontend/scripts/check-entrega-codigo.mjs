@@ -33,7 +33,7 @@ writeFileSync(
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
   }).outputText,
 );
-const { legendaDoMapa, textoDoMapa } = await import(pathToFileURL(join(tmp, 'rastreio-do-cliente.mjs')).href);
+const { legendaDoMapa, textoDaVolta, textoDoMapa } = await import(pathToFileURL(join(tmp, 'rastreio-do-cliente.mjs')).href);
 rmSync(tmp, { recursive: true, force: true });
 
 const ponto = { lat: -22.9, lng: -47.06 };
@@ -54,6 +54,10 @@ assert.equal(textoDoMapa(aoVivo), 'Rogério está a caminho — a posição atua
 assert.equal(textoDoMapa({ ...aoVivo, entregador: { pos: ponto, nome: null } }), 'O entregador está a caminho — a posição atualiza sozinha.');
 // Em preparo: sem promessa.
 assert.equal(textoDoMapa({ status: 'confirmado', destino: ponto }), 'Quando o pedido sair para entrega, você acompanha por aqui.');
+// O que o entregador de fora não conseguiu entregar: nem "a caminho" nem hora; quem combina a nova entrega é a loja.
+assert.equal(textoDoMapa({ ...n22, volta: { naLoja: true } }), 'Quando o pedido sair de novo, você acompanha por aqui.');
+assert.equal(textoDaVolta({ naLoja: true }), 'O entregador não conseguiu entregar e o seu pedido voltou para a loja. Fale com a loja para combinar a nova entrega.');
+assert.match(textoDaVolta({ naLoja: false }), /está levando o seu pedido de volta para a loja/);
 // Servidor antigo (sem `loja`): a legenda não inventa a loja.
 assert.equal(legendaDoMapa({ status: 'despachado', destino: ponto }), '🏠 Seu endereço');
 assert.equal(legendaDoMapa({ status: 'despachado' }), '');

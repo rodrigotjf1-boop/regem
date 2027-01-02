@@ -163,6 +163,6 @@ export function assuntoDoRegistro(p: OQueHouve): string {
   return oQueHouve({ ...p, confirmado: true });
 }
 export const NOME_DO_LUGAR_DO_REGISTRO = {
-  regem: 'Regem', ifood: 'iFood', google: 'Google', reclame_aqui: 'Reclame Aqui', consumidor: 'consumidor.gov.br', balcao: 'Balcão', telefone: 'Telefone', outro: 'Outro lugar',
+  regem: 'Regem', ifood: 'iFood', '99food': '99', google: 'Google', reclame_aqui: 'Reclame Aqui', consumidor: 'consumidor.gov.br', balcao: 'Balcão', telefone: 'Telefone', outro: 'Outro lugar',
 } as const;
 export type LugarDoRegistro = keyof typeof NOME_DO_LUGAR_DO_REGISTRO;

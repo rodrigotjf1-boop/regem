@@ -7,7 +7,7 @@ import { ComoFoiOPedido } from '@/components/rastreio/como-foi-o-pedido';
 import { PremioDoPedido } from '@/components/rastreio/premio-do-pedido';
 import { SeloDoPedido } from '@/components/rastreio/selo-do-pedido';
 import { MetaDoPedido } from '@/components/rastreio/meta-do-pedido';
-import { legendaDoMapa, mapaDoServico, textoDoDeFora, textoDoMapa, type DeForaNoRastreio } from '@/lib/rastreio-do-cliente';
+import { legendaDoMapa, mapaDoServico, textoDaVolta, textoDoDeFora, textoDoMapa, type DeForaNoRastreio } from '@/lib/rastreio-do-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Rastreio PÚBLICO do cliente (sem login) — consome GET /rastreio/:token.
@@ -67,6 +67,8 @@ type Dados = {
   codigoNoAppDe?: string | null;
   // Quem traz é um entregador de fora (mig 656): só vem com o pedido na rua com ele.
   deFora?: DeForaNoRastreio;
+  // O entregador de fora não conseguiu entregar: o pedido está voltando, ou já está na loja.
+  volta?: { naLoja: boolean };
   rota: { geometry: string; duracaoMin: number; distanciaM: number } | null;
 };
 
@@ -271,7 +273,7 @@ export default function RastreioPage() {
                   fontWeight: 700,
                 }}
               >
-                {entregue ? '✅ ' : '🛵 '}
+                {entregue ? '✅ ' : dados.volta ? '🏪 ' : '🛵 '}
                 {dados.statusLabel}
               </span>
               {dados.etaMin != null && !entregue && (
@@ -333,6 +335,15 @@ export default function RastreioPage() {
                     </a>
                   </div>
                 )}
+              </div>
+            )}
+
+            {dados.volta && !entregue && (
+              <div
+                role="note"
+                style={{ background: '#f8ecd6', border: `1px solid ${OURO}`, borderRadius: 12, padding: '10px 16px', marginBottom: 12, textAlign: 'center', fontSize: 13.5, color: NAVY }}
+              >
+                {textoDaVolta(dados.volta)}
               </div>
             )}
 

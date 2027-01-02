@@ -1417,6 +1417,15 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
+  {
+    tipo: 'compra_licenca',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Licença do fornecedor que vence',
+    descricao:
+      'Quando faltam 30 dias para vencer a licença sanitária de quem vende alimento à loja, e outra vez se ela vencer sem a nova. Só da licença guardada em Cadastros › Fornecedores, e com "Pedir a licença" ligado em Configurações › Compras.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
   // Lucro de cada prato (LP-7). Texto fixo, sem IA. A tela só o mostra com `LUCRO_DO_PRATO` ligada.
   {
     tipo: 'prato_custo',
@@ -3219,6 +3228,7 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   compra_diferenca: '📦',
   compra_resposta: '💬',
   compra_atraso: '🚚',
+  compra_licenca: '📄',
   prato_custo: '🍽️',
   // As taxas e o consumo (LP5): também não.
   taxa_a_mais: '💳',

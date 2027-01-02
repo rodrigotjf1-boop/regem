@@ -8,7 +8,7 @@ import {
 // AS CÂMERAS (fase OL3; protótipo `mockups/regem-camera-e-foto.html`, aba "As câmeras"): o que o Farol disse de cada uma, sem imagem nenhuma. Funções
 // puras: a tela e a frente que fala com o Mister leem daqui. O que o Farol manda é dado, e só entra o que tem a forma combinada.
 //
-//  • SEM IMAGEM vem antes do relógio, e o relógio antes da placa: é a ordem do que se perde.
+//  • SEM IMAGEM vem antes de SEM GRAVAR, que vem antes do relógio, e o relógio antes da placa: é a ordem do que se perde.
 //  • O FAROL CONTA POR HORA CHEIA: a parada é "por volta das 01:00", nunca um minuto que ele não sabe.
 //  • E SÓ OLHA SETE DIAS PARA TRÁS: o começo de uma parada mais antiga quem guarda é o Regem (`comOComecoDaParada`), senão ela viraria outra a cada hora.
 //  • CÂMERA EM BANHEIRO, VESTIÁRIO, PROVADOR OU DORMITÓRIO não entra, nem na lista.
@@ -36,6 +36,8 @@ export interface CameraDoFarol {
   relogioEm: number | null;
   /** O que o gravador ainda tem dela. Nula ou ausente (o Farol de antes, a leitura guardada antes de 01/01/2027): ninguém mediu. */
   gravacao?: GravacaoDaCamera | null;
+  /** A primeira medida em que o gravador não tinha gravação nenhuma dela, enquanto nenhuma outra achou alguma: é o que separa um episódio do outro. */
+  semGravarEm?: number | null;
 }
 export interface LeituraDoFarol {
   programa: { ligado: boolean; vistoEm: number | null; mandaRecorte: boolean };
@@ -85,6 +87,17 @@ export function comOComecoDaParada(antes: readonly CameraDoFarol[], agora: reado
   });
 }
 
+/** O gravador disse que não tem gravação nenhuma dela. Da que está sem imagem não se diz: uma coisa explica a outra. */
+export const naoGrava = (c: Pick<CameraDoFarol, 'imagem' | 'gravacao'>, agora: number): boolean => c.imagem !== 'sem' && gravacaoDeAgora(c.gravacao, agora)?.ms === null;
+/** A leitura nova, com o começo de cada episódio sem gravação. Sem medida não se sabe se ela voltou a gravar: o de antes fica. */
+export function comOComecoSemGravar(antes: readonly CameraDoFarol[], agora: readonly CameraDoFarol[]): CameraDoFarol[] {
+  const eram = new Map(antes.map((c) => [c.id, c.semGravarEm ?? null]));
+  return agora.map((c) => {
+    const era = eram.get(c.id) ?? null;
+    return { ...c, semGravarEm: !c.gravacao ? era : c.gravacao.ms === null ? (era ?? c.gravacao.medidaEm) : null };
+  });
+}
+
 const igual = (t: string | null): string => (t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 /** A câmera que vê este caixa, pelo nome que a loja marcou no Farol. */
 export const cameraDoCaixa = (cameras: readonly CameraDoFarol[], caixa: string): CameraDoFarol | null => cameras.find((c) => c.caixas.some((x) => igual(x) === igual(caixa))) ?? null;
@@ -111,10 +124,11 @@ export function placaDaCamera(c: Pick<CameraDoFarol, 'nome' | 'setor' | 'caixas'
   return daLoja.tem === true && placasDaLoja(daLoja).some((p) => p.lugar === lugar) ? 'falta' : 'nao_pede';
 }
 
-export type SituacaoDaCamera = 'parada' | 'relogio' | 'placa' | 'nao_sei' | 'ok';
-export const ORDEM_DAS_CAMERAS: Record<SituacaoDaCamera, number> = { parada: 0, relogio: 1, placa: 2, nao_sei: 3, ok: 4 };
-export function situacaoDaCamera(c: Pick<CameraDoFarol, 'imagem' | 'relogioS'>, placa: ReturnType<typeof placaDaCamera>): SituacaoDaCamera {
+export type SituacaoDaCamera = 'parada' | 'nao_grava' | 'relogio' | 'placa' | 'nao_sei' | 'ok';
+export const ORDEM_DAS_CAMERAS: Record<SituacaoDaCamera, number> = { parada: 0, nao_grava: 1, relogio: 2, placa: 3, nao_sei: 4, ok: 5 };
+export function situacaoDaCamera(c: Pick<CameraDoFarol, 'imagem' | 'relogioS' | 'gravacao'>, placa: ReturnType<typeof placaDaCamera>, agora: number): SituacaoDaCamera {
   if (c.imagem === 'sem') return 'parada';
+  if (naoGrava(c, agora)) return 'nao_grava';
   if (oRelogio(c.relogioS).situacao === 'errado') return 'relogio';
   if (placa === 'falta') return 'placa';
   return c.imagem === 'nao_sei' ? 'nao_sei' : 'ok';
@@ -169,7 +183,7 @@ export const aCameraNaTela = (
   const semana = quedasDaSemana(c.quedas, o.agora);
   const quando = (ms: number): string => `${o.relogio.dia(ms) === o.hoje ? 'hoje' : brs(o.relogio.dia(ms), o.hoje)}, às ${o.relogio.hora(ms)}`;
   return {
-    id: c.id, nome: c.nome ?? (c.canal === null ? 'Câmera sem nome' : `Câmera ${c.canal}`), canal: c.canal, situacao: situacaoDaCamera(c, placa), confere: c.confere, relogio: oRelogio(c.relogioS),
+    id: c.id, nome: c.nome ?? (c.canal === null ? 'Câmera sem nome' : `Câmera ${c.canal}`), canal: c.canal, situacao: situacaoDaCamera(c, placa, o.agora), confere: c.confere, relogio: oRelogio(c.relogioS),
     relogioEm: c.relogioEm === null ? null : quando(c.relogioEm), parada: c.imagem === 'sem' ? { desde: c.semImagemDesde === null ? null : porVolta(c.semImagemDesde, o.relogio, o.hoje), vezes: Math.max(1, semana.length) } : null,
     quedas: semana.map((q) => porVolta(q, o.relogio, o.hoje)), mesmaHora: sempreNaMesmaHora(semana, (q) => Number(o.relogio.hora(q).slice(0, 2))), vista: c.vistaEm === null ? null : quando(c.vistaEm), placa,
     // Um dia a menos ainda é o que a loja marcou: a medida é de uma vez por dia.
@@ -178,10 +192,15 @@ export const aCameraNaTela = (
   };
 };
 
-/** O pedido de manutenção da câmera parada, pronto para a tela mandar à peça da manutenção. O id sai da parada: dois toques, um pedido. */
+/**
+ * O pedido de manutenção da câmera parada, ou da que o gravador não grava, pronto para a tela mandar à peça da manutenção. O id sai do episódio: dois
+ * toques, um pedido.
+ */
 export const pedidoDaCamera = (c: CameraDoFarol, na: CameraNaTela): { titulo: string; descricao: string; equipamentoRef: string; prioridade: 'alta' } => ({
-  titulo: `Câmera sem imagem: ${na.nome}`,
-  descricao: [na.parada?.desde ? `Sem imagem desde ${na.parada.desde}.` : 'Sem imagem.', ...((na.parada?.vezes ?? 0) > 1 ? [`Parou ${na.parada!.vezes} vezes em ${DIAS_DAS_QUEDAS} dias.`] : [])].join(' '),
+  titulo: `Câmera sem ${na.parada ? 'imagem' : 'gravar'}: ${na.nome}`,
+  descricao: na.parada
+    ? [na.parada.desde ? `Sem imagem desde ${na.parada.desde}.` : 'Sem imagem.', ...(na.parada.vezes > 1 ? [`Parou ${na.parada.vezes} vezes em ${DIAS_DAS_QUEDAS} dias.`] : [])].join(' ')
+    : `Com imagem, e o gravador não tem nenhuma gravação dela${na.gravacao ? `. Medido ${na.gravacao.em}` : ''}.`,
   equipamentoRef: (nomeDaCameraDoFarol(c.nome, c.canal) ?? 'câmera').replace(/^c/, 'C'),
   prioridade: 'alta',
 });

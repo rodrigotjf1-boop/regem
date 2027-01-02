@@ -66,6 +66,7 @@ function OQueTem({ g, children }: { g: PedidoAberto; children?: React.ReactNode 
     <Secao titulo={g.tem.titulo}>
       <div className="space-y-3 text-sm">
         {g.tem.aviso && <Faixa tom="aviso">{g.tem.aviso}</Faixa>}
+        {g.tem.atencao && <Faixa tom="aviso">{g.tem.atencao}</Faixa>}
         <Linhas
           itens={g.tem.itens.map((i) => ({
             chave: i.titulo,

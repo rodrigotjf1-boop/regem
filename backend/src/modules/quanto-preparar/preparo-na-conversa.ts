@@ -65,20 +65,30 @@ const ate = (l: Pick<LinhaDoPreparo, 'prontoAte' | 'comecarAs'>): string =>
 /** "Hambúrguer: 115 unidades, pronto até 17:30 (começar às 16:15)". */
 export const linhaDaOrdem = (l: Pick<LinhaDoPreparo, 'nome' | 'unidade' | 'prontoAte' | 'comecarAs'>, q: number): string => `${nome(l.nome)}: ${quanto(q, l.unidade)}${ate(l)}`;
 
+const DE_ONDE = { estoque: ' no estoque', guardado: ' do que foi guardado ontem com etiqueta', pessoa: '' } as const;
+/** Por que a lista pede menos do que a conta: um lote para usar primeiro, ou a mudança de fazer menos. Vazio quando a conta vale inteira. */
+export function freioNaConversa(l: Pick<LinhaDoPreparo, 'freio' | 'unidade'>): string {
+  const f = l.freio;
+  if (!f) return '';
+  const q = (v: number) => quanto(v, l.unidade);
+  if (f.tipo === 'lote') return `Usar primeiro o lote que já tem${f.codigo ? `, o ${nome(f.codigo)}` : ''}: restam ${q(f.resta)}${f.validade ? `, até ${diaCurto(f.validade)}` : ''}. A lista não pede mais enquanto ele não acabar.`;
+  return `${f.ficou ? 'A loja passou a fazer menos neste dia' : 'Há um teste de fazer menos neste dia'}: no máximo ${q(f.teto)} hoje, ${q(f.menos)} a menos do que fazia, porque sobrava.`;
+}
 /** Uma linha como a conversa a recebe. */
 export function linhaNaConversa(l: LinhaDoPreparo, i: ContaDoItem): string {
   const q = (v: number) => quanto(v, l.unidade);
-  const tem = l.tem === null ? 'não sei quanto tem pronto' : `tem ${q(l.tem)}${l.temDeQuem === 'estoque' ? ' no estoque' : ''}`;
+  const tem = l.tem === null ? 'não sei quanto tem pronto' : `tem ${q(l.tem)}${DE_ONDE[l.temDeQuem ?? 'pessoa']}`;
+  const freio = freioNaConversa(l);
   const saiu = l.saiuHoje > 0 ? `, já saíram ${q(l.saiuHoje)}` : '';
   if (l.situacao === 'aberta') {
     const o = l.ordem!;
     return `${nome(l.nome)}: ordem de ${quanto(o.quantidade, o.unidade)} aberta às ${o.abertaAs}${o.pronta ? ', e já ficou pronta' : o.pronto ? `, pronta até ${o.pronto}` : ''}. Agora ${tem}${saiu}.`;
   }
-  if (l.situacao === 'tem') return `${nome(l.nome)}: nada a fazer, ${tem} e devem sair ${q(l.deveSair!)}${saiu}.`;
+  if (l.situacao === 'tem') return `${nome(l.nome)}: nada a fazer, ${tem} e devem sair ${q(l.deveSair!)}${saiu}.${freio ? ` ${freio}` : ''}`;
   if (l.situacao === 'cedo') return `${nome(l.nome)}: ${ainda(i)}`;
   const conta = `devem sair ${q(l.deveSair!)}, ${tem}${saiu}`;
   const motivo = porqueSoMostra(i);
-  return `${l.fazer ? linhaDaOrdem(l, l.fazer) : `${nome(l.nome)}${ate(l)}`}. ${comPonto(conta.charAt(0).toUpperCase() + conta.slice(1))}${motivo ? ` ${motivo}` : ''}`;
+  return `${l.fazer ? linhaDaOrdem(l, l.fazer) : `${nome(l.nome)}${ate(l)}`}. ${comPonto(conta.charAt(0).toUpperCase() + conta.slice(1))}${freio ? ` ${freio}` : ''}${motivo ? ` ${motivo}` : ''}`;
 }
 /** Sem os dias de que a conta precisa: o que se sabe, e quando passa a valer. */
 export function ainda(i: Pick<ContaDoItem, 'falta' | 'semanaPassada' | 'unidade'>): string {
@@ -127,12 +137,13 @@ export function contaNaConversa(t: ItemDaTela, i: ContaDoItem, comLoja: boolean)
   const dia = (d: string) => diaDaLoja(d);
   return limpo({
     item: nome(l.nome), ...(comLoja ? { loja: nome(t.loja.nome) } : {}), hoje: dia(t.hoje),
-    fazer: l.situacao === 'aberta' || l.situacao === 'cedo' ? linhaNaConversa(l, i) : l.fazer ? q(l.fazer) : l.situacao === 'tem' ? 'nada: já tem o que deve sair' : null,
+    fazer: l.situacao === 'aberta' || l.situacao === 'cedo' ? linhaNaConversa(l, i) : l.fazer ? q(l.fazer) : l.situacao === 'tem' ? (l.freio ? 'nada' : 'nada: já tem o que deve sair') : null,
+    porQueMenosQueAConta: freioNaConversa(l) || null,
     porQueNaoOferecoAOrdem: l.situacao === 'aberta' || l.situacao === 'cedo' ? null : porqueSoMostra(i),
     aConta: c && [
       `Média de ${plural(c.dias, 'dia parecido', 'dias parecidos')}: ${q(c.media)}`, ...(ajuste(c.chuva) ? [ajuste(c.chuva)!] : []), ...(ajuste(c.data) ? [ajuste(c.data)!] : []),
       ...(c.folga ? [`Folga de ${c.folga.pct}%: mais ${q(c.folga.soma)}`] : []),
-      c.tem === null ? 'O que já tem pronto: não sei, e por isso não descontei' : `Já tem: menos ${q(c.tem)}`, ...(c.saiuHoje ? [`Já saiu hoje: menos ${q(c.saiuHoje)}`] : []),
+      c.tem === null ? 'O que já tem pronto: não sei, e por isso não descontei' : `Já tem${l.temDeQuem === 'guardado' ? ', do que foi guardado ontem com etiqueta' : ''}: menos ${q(c.tem)}`, ...(c.saiuHoje ? [`Já saiu hoje: menos ${q(c.saiuHoje)}`] : []),
       ...(c.aCaminho ? [`Já em ordem aberta: menos ${q(c.aCaminho)}`] : []), ...(l.passo ? [`Sobe para a receita inteira, que rende ${q(l.passo)}`] : []),
     ],
     diasQueEntraram: t.parecidos.filter((p) => !p.fora).map((p) => `${dia(p.dia)}: saíram ${q(p.saiu)}${p.acabouAs ? `, acabou às ${p.acabouAs} e precisava de ${q(p.precisou ?? p.saiu)}` : ''}`),

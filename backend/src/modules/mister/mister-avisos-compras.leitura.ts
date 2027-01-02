@@ -23,7 +23,7 @@ const DIAS_QUE_CONTAM = 10;
 
 type Regras = Pick<MisterAvisosConfigService, 'regrasDe'>;
 const NADA = { itens: [], naoLidas: [] };
-const SEM_AS_COMPRAS: ComprasParaAvisar = { pedidos: NADA, precos: NADA, cobrancas: NADA, creditos: NADA, mandadas: NADA, atrasos: NADA };
+const SEM_AS_COMPRAS: ComprasParaAvisar = { pedidos: NADA, precos: NADA, cobrancas: NADA, creditos: NADA, mandadas: NADA, atrasos: NADA, licencas: NADA };
 
 export async function situacoesDasComprasNaVolta(
   db: DrizzleDB,
@@ -96,7 +96,9 @@ async function quemJunta(db: DrizzleDB, empresas: string[], regras: Regras | und
 
 function daEmpresa(c: ComprasParaAvisar, t: string): DaEmpresa {
   const de = <T extends { tenantId: string }>(l: Lidos<T> | null): T[] | null => (!l || l.naoLidas.includes(t) ? null : l.itens.filter((x) => x.tenantId === t));
-  return { pedidos: de(c.pedidos), precos: de(c.precos), cobrancas: de(c.cobrancas), creditos: de(c.creditos), mandadas: de(c.mandadas), atrasos: de(c.atrasos) };
+  return {
+    pedidos: de(c.pedidos), precos: de(c.precos), cobrancas: de(c.cobrancas), creditos: de(c.creditos), mandadas: de(c.mandadas), atrasos: de(c.atrasos), licencas: de(c.licencas),
+  };
 }
 
 /** Os abertos, por mais antigos que sejam, e os destes dias. Do fechado só interessa de que assunto era, onde se conta, os pratos que ele disse e se alguém respondeu. */

@@ -10,7 +10,10 @@ import { comALojaEscolhida, responder, tokenFalso, umaLinha } from './comum.mjs'
 import { corpoDo, provas } from './cozinha.mjs';
 import { conferencias, dormir, painel, PAINEIS } from './medidas.mjs';
 
-export const R = JSON.parse(readFileSync(new URL('./quanto-preparar-respostas.json', import.meta.url), 'utf8'));
+const gravadas = (nome) => JSON.parse(readFileSync(new URL(`./${nome}`, import.meta.url), 'utf8'));
+export const R = gravadas('quanto-preparar-respostas.json');
+/** O grupo "O lixo" dos ajustes é de outra porta, gravada pela spec dela (`lixo-roteiro-pg.spec.ts`). */
+export const DO_LIXO = gravadas('o-lixo-respostas.json');
 
 const BASE = '/quanto-preparar';
 export const LIGADO = `GET ${BASE}/disponivel`;
@@ -25,6 +28,8 @@ export const DIA = `POST ${BASE}/dias`;
 export const DESFAZER = `DELETE ${BASE}/dias/:id`;
 export const AJUSTES = `GET ${BASE}/ajustes`;
 export const SALVAR = `PUT ${BASE}/ajustes`;
+export const AJUSTES_DO_LIXO = 'GET /lixo/ajustes';
+export const SALVAR_O_LIXO = 'PUT /lixo/ajustes';
 export const ORDENS = 'GET /ordens-producao';
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
@@ -63,6 +68,8 @@ const DE_SEMPRE = {
   [DESFAZER]: () => R['dia · desfeito'],
   [AJUSTES]: (S) => S.ajustes,
   [SALVAR]: (S, { corpo }) => ({ valores: (S.ajustes = comOsAjustes(S.ajustes, corpo)).valores }),
+  [AJUSTES_DO_LIXO]: (S) => S.doLixo,
+  [SALVAR_O_LIXO]: (S, { corpo }) => ({ valores: (S.doLixo = comOsAjustes(S.doLixo, corpo)).valores }),
 };
 
 /** Uma ordem da parte "Ordens", no formato de `GET /ordens-producao`. A tela tem o roteiro dela: aqui basta haver o que contar. */
@@ -91,6 +98,7 @@ export const servidor = (mudou = {}) => ({
   vistas: {},
   previsto: R['previsto · presidente'],
   ajustes: R['ajustes · presidente'],
+  doLixo: DO_LIXO['ajustes · presidente'],
   /** Cada chamada que chegou, com `:id` no lugar do id do caminho; a leitura, com a consulta. */
   pedidos: [],
   /** Cada envio que chegou: a rota, o id do caminho e o corpo campo a campo. */
@@ -106,7 +114,7 @@ export const servidor = (mudou = {}) => ({
   ...mudou,
 });
 /** Como cada pessoa vê a mesma loja: o gerente e a cozinha, só a deles. */
-export const visto = (quem, mudou = {}) => servidor({ quem, lista: R[`lista · ${quem}`], previsto: R['previsto · gerente'], ajustes: R['ajustes · gerente'], ...mudou });
+export const visto = (quem, mudou = {}) => servidor({ quem, lista: R[`lista · ${quem}`], previsto: R['previsto · gerente'], ajustes: R['ajustes · gerente'], doLixo: DO_LIXO['ajustes · gerente'], ...mudou });
 /** A próxima chamada da rota fica sem resposta até o `soltar()`. */
 export function segurar(S, rota) {
   let soltar;
@@ -129,7 +137,7 @@ async function atender(route, S) {
   const deSempre = DE_SEMPRE[rota] ?? DO_APP[rota];
   if (!deSempre) {
     // Uma gravação que a parte não espera também não pode passar calada.
-    if (p.startsWith(BASE) || /^(POST|PUT|PATCH|DELETE) \/(ordens-producao|tarefas|insumos)/.test(rota)) S.desconhecidos.push(rota);
+    if (p.startsWith(BASE) || p.startsWith('/lixo') || /^(POST|PUT|PATCH|DELETE) \/(ordens-producao|tarefas|insumos)/.test(rota)) S.desconhecidos.push(rota);
     return responder(route, metodo === 'GET' ? [] : {});
   }
 

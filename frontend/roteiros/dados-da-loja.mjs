@@ -276,7 +276,7 @@ const semChave = ({ chave, ...resto }) => resto;
 const doPedido = (g) =>
   [
     g.subtitulo, g.topo.titulo, g.topo.texto, g.quemE.texto, g.quemE.cadastro?.nome, g.quemE.cadastro?.telefone,
-    ...(g.tem.itens.length ? [g.tem.titulo, g.tem.aviso] : []),
+    ...(g.tem.itens.length ? [g.tem.titulo, g.tem.aviso, g.tem.atencao] : []),
     ...[...g.oPedido, ...g.prazo].flatMap((x) => [x.rotulo, x.valor, x.nota]),
     ...g.tem.itens.flatMap((x) => [x.titulo, x.detalhe, x.destino]),
     ...g.aconteceu.flatMap((x) => [x.quando, x.texto]),
@@ -435,14 +435,16 @@ export default async function roteiroDadosDaLoja({ nav, base, ok, foto, larguras
     await conferir(page, `${w}: a lista`, page.locator('#dados-pedidos'), 'main');
     await tirar('lista', w < 700 ? 3400 : 1700);
 
-    // apagar com o cashback no meio: a gaveta e os diálogos dela
+    // apagar com o cashback no meio, de quem disse que passou mal: a gaveta e os diálogos dela
+    S.gavetas[G('bruna').id] = 'bruna, passou mal';
     await botao(page, 'Ver o pedido: Bruna Teles').click();
     let g = painel(page, 'Bruna Teles');
-    await mostra(g, doPedido(G('bruna')), `${w}: o pedido da Bruna, inteiro`);
+    await mostra(g, doPedido(G('bruna, passou mal')), `${w}: o pedido da Bruna, inteiro`);
     await conferir(page, `${w}: o pedido da Bruna`, g);
     await tirar('pedido', w < 700 ? 2000 : 1500);
     let d = await dialogo(page, g, 'Apagar', 'Apagar os dados');
-    await mostra(d, ['Cashback', 'Some junto', 'Não tem volta.', G('bruna').textos.depois, 'apagar 3', R.pin.frase], `${w}: apagar diz o que sai, o que fica e que não tem volta`);
+    const saude = G('bruna, passou mal').tem.atencao;
+    await mostra(d, [saude, 'Cashback', 'Some junto', 'Não tem volta.', G('bruna').textos.depois, 'apagar 3', R.pin.frase], `${w}: apagar diz o que sai, o que fica e que não tem volta`);
     await conferir(page, `${w}: apagar`, d);
     await tirar('apagar', w < 700 ? 1100 : undefined);
     await esc(page, d, g, `${w}: apagar`);

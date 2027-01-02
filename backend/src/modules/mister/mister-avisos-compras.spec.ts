@@ -1,6 +1,8 @@
 import type { Permissoes } from '../../auth/permissoes';
 import { respostasGuardadas } from '../../common/respostas-do-roteiro.teste-spec';
-import type { CobrancaPronta, CreditoQueNaoVeio, EntregaQueAtrasa, MensagemMandada, PedidoParaMandar, PrecoQueMudou } from '../compras-prontas/compras-para-avisar';
+import type {
+  CobrancaPronta, CreditoQueNaoVeio, EntregaQueAtrasa, LicencaQueVence, MensagemMandada, PedidoParaMandar, PrecoQueMudou,
+} from '../compras-prontas/compras-para-avisar';
 import type { Loja } from '../compras-prontas/compras-prontas.comum';
 import type { PreviaDoEnvio } from '../compras-prontas/envio/envio.telas';
 import type { PedidoNaGaveta } from '../compras-prontas/pedidos-prontos.telas';
@@ -68,6 +70,9 @@ const respondida = (texto: string, x: Partial<MensagemMandada> = {}, resposta: P
 const atraso = (x: Partial<EntregaQueAtrasa> = {}): EntregaQueAtrasa => ({
   tenantId: EMPRESA, loja: UNICA, fornecedorId: id(301), fornecedor: 'Hortifrúti Vale Verde', entregaEm: '2027-01-13', combinadaAs: '08:00', pedeAs: '07:00', atrasos: 4, de: 6, mediaMin: 100, ...x,
 });
+const licenca = (x: Partial<LicencaQueVence> = {}): LicencaQueVence => ({
+  tenantId: EMPRESA, loja: UNICA, id: id(601), fornecedorId: id(311), fornecedor: 'Distribuidora Boa Mesa', validade: '2027-01-18', dias: 6, pedidaEm: null, ...x,
+});
 /** O prato que a nota da muçarela, a mesma do `preco()`, apertou. */
 const apertou = (n: number, nome: string, x: Partial<PratoQueApertou> = {}): PratoQueApertou => ({
   tenantId: EMPRESA, loja: UNICA, id: id(700 + n), prato: id(800 + n), nome, dia: '2027-01-12', de: 1640, para: 1790, perdeEm: [], velho: false,
@@ -96,7 +101,7 @@ function volta() {
   /** O que sairia nesta volta. O que não se diz é uma leitura boa e vazia; `null`, uma que falhou. */
   const passar = (quando: string, dela: Partial<DaEmpresa> = {}, lucro: Partial<DoLucro> = {}): Dita[] => {
     const agora = em(quando);
-    const c: DaEmpresa = { pedidos: [], precos: [], cobrancas: [], creditos: [], mandadas: [], atrasos: [], ...dela };
+    const c: DaEmpresa = { pedidos: [], precos: [], cobrancas: [], creditos: [], mandadas: [], atrasos: [], licencas: [], ...dela };
     const situacoes = situacoesDasCompras(EMPRESA, c, structuredClone(avisos), agora, { pratos: [], junta: true, naoEspera: () => true, ...lucro });
     // A mesma chave duas vezes derrubaria a gravação da volta inteira.
     expect(new Set(situacoes.map((s) => s.chave)).size).toBe(situacoes.length);
@@ -641,6 +646,45 @@ describe('a entrega de quem costuma atrasar', () => {
   });
 });
 
+// ─── A licença que vence ─────────────────────────────────────────────────────
+
+describe('a licença do fornecedor que vence', () => {
+  it('a 30 dias, das 9h às 18h, uma vez; e outra se ela vencer', () => {
+    const v = volta();
+    expect(v.passar('2027-01-12 08:59', { licencas: [licenca()] })).toEqual([]);
+    const [d] = v.passar('2027-01-12 09:00', { licencas: [licenca()] });
+    expect(le(d)).toBe(
+      [
+        '📄 A licença sanitária de Distribuidora Boa Mesa vence em 18/01.',
+        'Ele vende alimento à loja. Se quiser, eu escrevo o pedido da nova, e você confere antes de mandar. Quando ela chegar, guarde a foto em Cadastros › Fornecedores.',
+      ].join('\n\n'),
+    );
+    expect([botoes(d), prazoDasCompras(d.aviso), ondeFica(d.aviso)]).toEqual([['Pedir a licença', 'Abrir no Regem', 'Agora não'], '2027-01-18', 'Cadastros › Fornecedores']);
+    expect(v.passar('2027-01-13 09:00', { licencas: [licenca({ dias: 5 })] })).toEqual([]);
+    expect(titulo(um('2027-01-18 09:00', { licencas: [licenca({ dias: 0 })] }))).toBe('📄 A licença sanitária de Distribuidora Boa Mesa vence hoje.');
+
+    const [venceu] = v.passar('2027-01-19 09:00', { licencas: [licenca({ dias: -1 })] });
+    expect([titulo(venceu), prazoDasCompras(venceu.aviso), v.abertos()]).toEqual(['📄 A licença sanitária de Distribuidora Boa Mesa venceu em 18/01.', null, [`licenca:${id(311)}:${id(601)}:venceu`]]);
+    // Guardou a nova: a de antes some da leitura, e o aviso fecha calado.
+    expect([v.passar('2027-01-20 09:00'), v.abertos()]).toEqual([[], []]);
+  });
+
+  it('a que a loja já pediu não avisa de novo; vencida sem a nova, avisa com o dia do pedido', () => {
+    const pedida = { pedidaEm: '2027-01-08' };
+    expect(volta().passar('2027-01-12 09:00', { licencas: [licenca(pedida)] })).toEqual([]);
+    expect(le(um('2027-01-19 09:00', { licencas: [licenca({ ...pedida, dias: -1 })] }))).toContain(
+      '\n\nA loja pediu a nova em 08/01, e ela ainda não foi guardada no Regem.\n\nEle vende alimento à loja. Se quiser, eu escrevo o pedido de novo, e você confere antes de mandar.',
+    );
+  });
+
+  it('dois avisos novos por dia em cada loja, a que vence antes na frente', () => {
+    const v = volta();
+    const tres = [25, 3, 12].map((dias, i) => licenca({ id: id(610 + i), fornecedorId: id(320 + i), dias }));
+    expect(v.passar('2027-01-12 09:00', { licencas: tres }).map((d) => d.aviso.chave.split(':')[1])).toEqual([id(321), id(322)]);
+    expect(v.passar('2027-01-13 09:00', { licencas: tres }).map((d) => d.aviso.chave.split(':')[1])).toEqual([id(320)]);
+  });
+});
+
 // ─── Quem recebe ─────────────────────────────────────────────────────────────
 
 describe('quem recebe cada aviso', () => {
@@ -650,7 +694,7 @@ describe('quem recebe cada aviso', () => {
       ...(['pedido', 'cotacao', 'cobranca', 'licenca', 'hora'] as const).map((tipo, i) => mandada({ id: id(500 + i), tipo, semResposta: true })),
       ...(['pedido', 'cotacao', 'cobranca', 'licenca', 'hora', 'contato'] as const).map((tipo, i) => respondida('Dá R$ 50,00.', { id: id(600 + i), tipo })),
     ],
-    atrasos: [atraso()],
+    atrasos: [atraso()], licencas: [licenca()],
   };
   const APERTADOS = [apertou(1, 'Executivo de carne'), apertou(2, 'Escondidinho', { perdeEm: ['ifood'], causas: [{ itemId: id(650), nome: 'Carne', dia: '2027-01-12', pct: 14 }] })];
   /** Tudo o que há para avisar às 17h, e o pedido que sai hoje, que nasceu às 10h. Um prato vai com o preço, e o outro sozinho. */
@@ -663,9 +707,9 @@ describe('quem recebe cada aviso', () => {
   const chegaA = (l: Leitor): string[] => todos().filter((d) => comprasPodeIrA(d.aviso, l)).map((d) => d.aviso.chave.split(':').slice(0, /^(sem_resposta|respondeu):/.test(d.aviso.chave) ? 2 : 1).join(':'));
 
   it('o presidente recebe tudo; a gerência, o que ela faz, e o que leva preço só com "Ver valores em R$"', () => {
-    const semValores = ['pedir_hoje', 'sem_resposta:pedido', 'sem_resposta:licenca', 'sem_resposta:hora', 'respondeu:pedido', 'respondeu:licenca', 'respondeu:hora', 'atrasa'];
-    expect(todos()).toHaveLength(18);
-    expect(chegaA(PRESIDENTE)).toHaveLength(18);
+    const semValores = ['pedir_hoje', 'sem_resposta:pedido', 'sem_resposta:licenca', 'sem_resposta:hora', 'respondeu:pedido', 'respondeu:licenca', 'respondeu:hora', 'atrasa', 'licenca'];
+    expect(todos()).toHaveLength(19);
+    expect(chegaA(PRESIDENTE)).toHaveLength(19);
     expect(chegaA(GERENTE).sort()).toEqual([...semValores].sort());
     expect(chegaA(GERENTE_QUE_VE).sort()).toEqual([...semValores, 'preco', 'sem_resposta:cotacao', 'respondeu:cotacao'].sort());
     // Sem poder criar no estoque, a pessoa não manda pedido: sobra o preço, a quem o vê.
@@ -715,7 +759,7 @@ describe('o que não se leu agora, e o que já foi respondido', () => {
     const v = volta();
     v.passar('2027-01-12 10:00', { pedidos: [pedido()], precos: [preco()], mandadas: [respondida('Ok.')] });
     const abertos = v.abertos();
-    const nada = { pedidos: null, precos: null, cobrancas: null, creditos: null, mandadas: null, atrasos: null };
+    const nada = { pedidos: null, precos: null, cobrancas: null, creditos: null, mandadas: null, atrasos: null, licencas: null };
     expect([v.passar('2027-01-12 14:30', nada), v.abertos()]).toEqual([[], abertos]);
     // Voltou a ler: o lembrete que faltava sai.
     expect(v.passar('2027-01-12 14:31', { pedidos: [pedido()], precos: null, mandadas: null }).map((d) => d.fase)).toEqual(['lembrou']);
@@ -798,9 +842,9 @@ describe('os botões, a tela e as conexões', () => {
       cobrancas: [cobranca({ loja, fornecedor: N(120), diferencas: Array.from({ length: 5 }, (_, i) => ({ ...cobranca().diferencas[0], id: id(900 + i), oQue: N(400), conferiu: N(80) })) })],
       creditos: [credito({ loja, fornecedor: N(120), produto: N(120), titulo: N(200) })],
       mandadas: [mandada({ loja, fornecedor: N(120), semResposta: true, canal: 'email', telefone: N(80) }), respondida(`pix ${N(900)} www.exemplo.test telefone novo`, { loja, id: id(42), fornecedor: N(120), tipo: 'contato' })],
-      atrasos: [atraso({ loja, fornecedor: N(120) })],
+      atrasos: [atraso({ loja, fornecedor: N(120) })], licencas: [licenca({ loja, fornecedor: N(120), dias: -1, pedidaEm: '2027-01-08' })],
     }, { pratos });
-    expect(grandes).toHaveLength(8);
+    expect(grandes).toHaveLength(9);
     for (const d of grandes) for (const l of TODOS) expect([d.aviso.chave, le(d, l).length <= 1_024]).toEqual([d.aviso.chave, true]);
     // Fora das 24 horas vai o modelo aprovado, com o título.
     for (const d of grandes) for (const parte of parametrosDoAviso(d.aviso.titulo, 'Rede de teste')) expect(parte.length).toBeLessThanOrEqual(120);
@@ -836,8 +880,8 @@ describe('a conta do pedido, pelo botão "Ver a conta"', () => {
 // ─── No catálogo de avisos ───────────────────────────────────────────────────
 
 describe('em Mister › Avisos e relatórios', () => {
-  it('cinco avisos das compras e um do lucro de cada prato, ligados e comuns, com texto fixo; nenhum é obrigatório', () => {
-    expect([...TIPOS_DAS_COMPRAS]).toEqual(['compra_pedido', 'compra_preco', 'prato_custo', 'compra_diferenca', 'compra_resposta', 'compra_atraso']);
+  it('seis avisos das compras e um do lucro de cada prato, ligados e comuns, com texto fixo; nenhum é obrigatório', () => {
+    expect([...TIPOS_DAS_COMPRAS]).toEqual(['compra_pedido', 'compra_preco', 'prato_custo', 'compra_diferenca', 'compra_resposta', 'compra_atraso', 'compra_licenca']);
     for (const tipo of TIPOS_DAS_COMPRAS) {
       const destinos = ['compra_diferenca', 'prato_custo'].includes(tipo) ? ['presidente'] : ['presidente', 'gerente'];
       expect(TIPOS_DE_AVISO.find((t) => t.tipo === tipo)).toMatchObject({
@@ -866,11 +910,11 @@ describe('em Mister › Avisos e relatórios', () => {
   });
 
   it('nenhuma frase daqui diz que compra, que manda sozinho ou que algo está seguro', () => {
-    const { falo, depois, cotarComQuem, ...doAviso } = TEXTOS_DO_AVISO_DAS_COMPRAS;
+    const { falo, depois, cotarComQuem, naoVolta, ...doAviso } = TEXTOS_DO_AVISO_DAS_COMPRAS;
     const chaves = ['pedir_hoje:x', 'preco:x', 'prato:x', 'credito:x', 'respondeu:cotacao:x', 'respondeu:licenca:x', 'atrasa:x'];
     const frases = JSON.stringify([
-      Object.values(doAviso).map((t) => (typeof t === 'string' ? t : chaves.map((chave) => t({ chave })))), falo(true), falo(false), depois('amanhã, às 09:00'), depois(null),
-      cotarComQuem('Muçarela'), TIPOS_DE_AVISO.filter((t) => ehAvisoDasCompras(t.tipo)).map((t) => t.descricao),
+      Object.values(doAviso).map((t) => (typeof t === 'string' ? t : chaves.map((chave) => t({ chave })))), falo(true), falo(false), depois('amanhã, às 09:00'),
+      Object.values(naoVolta), cotarComQuem('Muçarela'), TIPOS_DE_AVISO.filter((t) => ehAvisoDasCompras(t.tipo)).map((t) => t.descricao),
     ]);
     expect(frases).not.toMatch(/já comprei|mandei|é segur|pode vender|undefined|—/i);
   });
@@ -883,9 +927,9 @@ describe('em Mister › Avisos e relatórios', () => {
       'Anotado: ele respondeu. Anote o preço em Estoque › Preços, na cotação, para comparar com os outros.', 'Anotado: ele respondeu.',
     ]);
     // O Mister só promete perguntar quando alguém recebe o aviso do crédito.
-    expect([T.falo(true), T.falo(false), T.depois('amanhã, às 09:00'), T.depois(null)]).toEqual([
+    expect([T.falo(true), T.falo(false), T.depois('amanhã, às 09:00'), T.naoVolta.atrasa, T.naoVolta.licenca]).toEqual([
       'Combinado. Quando ele entregar de novo, eu pergunto se o crédito veio.', 'Combinado. A diferença espera a próxima entrega dele em Estoque › Recebimento, em Diferenças.',
-      'Combinado. Volto a falar disto amanhã, às 09:00, se ainda valer.', 'Combinado: a entrega segue na hora combinada.',
+      'Combinado. Volto a falar disto amanhã, às 09:00, se ainda valer.', 'Combinado: a entrega segue na hora combinada.', 'Combinado. Ela continua em Cadastros › Fornecedores.',
     ]);
   });
 });

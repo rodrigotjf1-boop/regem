@@ -27,7 +27,7 @@ import { EscreverAReclamacao } from './escrever-a-reclamacao';
 import { GavetaDaAnotada } from './gaveta-da-anotada';
 
 // DELIVERY › AVALIAÇÕES › REGISTRO DO MÊS (fase RC4; protótipo `mockups/regem-avaliacoes-e-clientes.html`): o que reclamaram, onde, o que a loja fez e
-// em quanto tempo, sem o nome de ninguém. As do cardápio, do iFood e do Google entram sozinhas; a de outro lugar a equipe anota.
+// em quanto tempo, sem o nome de ninguém. As do cardápio, do iFood, da 99 e do Google entram sozinhas; a de outro lugar a equipe anota.
 
 const TITULO = 'registro-do-mes-titulo';
 const DE_NOVO_MS = 60_000;
@@ -254,7 +254,7 @@ export function RegistroDoMes() {
             <Vazio>
               <span className="w-full space-y-1">
                 <b className="block text-foreground">Nenhuma reclamação em {t.mesDito}</b>
-                <span className="block">As do cardápio, do iFood e do Google entram sozinhas. A que chegou por outro lugar, você anota.</span>
+                <span className="block">As do cardápio, do iFood, da 99 e do Google entram sozinhas. A que chegou por outro lugar, você anota.</span>
               </span>
             </Vazio>
           )

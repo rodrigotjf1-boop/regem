@@ -265,6 +265,9 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'pedido_sem_quem_leve',
       'pediram_de_fora',
       'corrida_de_fora',
+      // O que vai para o lixo, QP3 (01/01): ao gerente, e ao presidente se ele quiser. Nenhum é obrigatório; a tela só os mostra com `QUANTO_PREPARAR`.
+      'lixo_vence',
+      'lixo_sobrou',
       // O que os outros sistemas viram, AG5 (01/01): ao gerente da loja, e a campanha só ao presidente. Nenhum é obrigatório; a tela só os mostra com `SUGESTOES_DE_FORA` e a ligação com a permissão.
       'item_fora_do_ar',
       'totem_parado',
@@ -285,6 +288,7 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'compra_diferenca',
       'compra_resposta',
       'compra_atraso',
+      'compra_licenca',
       // Lucro de cada prato, LP-7 (29/12): só ao presidente, e não é obrigatório; a tela só o mostra com `LUCRO_DO_PRATO`.
       'prato_custo',
       // Uma voz só (30/12): os casos do Atendimento pelo Mister, desligados de fábrica; nenhum é obrigatório.

@@ -86,7 +86,7 @@ describe('pedir a manutenção', () => {
     expect(pedir('estoque').erro).toContain('não sei se ela está sem imagem');
     expect(pedir('cozinha', tela(TODAS, {}, ['c-cozinha'])).erro).toBe('Cozinha: a manutenção já foi pedida. Acompanhe em Tarefas › Manutenção, em Pedidos.');
     expect(pedir('', tela(TODAS, {}, ['c-cozinha'])).erro).toBe('A manutenção já foi pedida: Cozinha. Acompanhe em Tarefas › Manutenção, em Pedidos.');
-    expect(pedir('', tela([TODAS[1]])).erro).toBe('Nenhuma câmera está sem imagem agora, pelo que o Farol viu.');
+    expect(pedir('', tela([TODAS[1]])).erro).toBe('Nenhuma câmera está sem imagem nem sem gravar agora, pelo que o Farol viu.');
     expect(pedir('varanda').erro).toContain('Nenhuma câmera com este nome');
     expect(pedir('', tela([], { farol: 'sem_ligacao' }))).toMatchObject({ porque: 'falta_dado', erro: expect.stringContaining('O Farol não está ligado nesta loja') });
   });

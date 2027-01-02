@@ -839,4 +839,12 @@ export default async function roteiroDoDeFora({ nav, base, ok, foto, larguras })
       ok(((await t.page.getByRole('link', { name: 'Ver onde ele está' }).count()) > 0) === link, `a página do cliente ${rotulo}: sem o mapa do serviço`);
       await fim(t, `a página do cliente ${rotulo}`);
     });
+  await parte(async () => {
+    // o que o de fora não conseguiu entregar: nem "a caminho" nem hora, e com quem falar
+    const t = await abrir(390, { S: servidor({ pagina: undefined, volta: { naLoja: true } }), caminho: '/r/tk310', espera: 'text=voltou para a loja' });
+    await mostra(t.page.locator('body'), ['O entregador não conseguiu entregar e o seu pedido voltou para a loja. Fale com a loja para combinar a nova entrega.', 'Quando o pedido sair de novo, você acompanha por aqui.'], 'a página do pedido que voltou');
+    ok(!(await t.page.getByText(/a caminho|Quem traz|Ver onde ele está/).count()), 'sem dizer que está a caminho');
+    await tirar(t.page, 390, 'cliente-volta');
+    await fim(t, 'a página do pedido que voltou');
+  });
 }

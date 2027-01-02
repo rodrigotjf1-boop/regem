@@ -134,6 +134,35 @@ export function provaDasCameras(bancada: () => BancadaDasCameras): void {
       expect([await m.volta(as(HOJE, '10:20')), await abertos()]).toEqual([[], []]);
     });
 
+    it('a que tem imagem e o gravador não grava: avisa uma vez, o toque pede a manutenção, e três juntas são um aviso só', async () => {
+      const semGravar = (medida: string) => ({ gravacao: { mais_antiga: null, medida_em: medida } });
+      Object.assign(cozinha, { imagem: 'com', sem_imagem_desde: null, quedas: [], ...semGravar(la(HOJE, '06:00')) });
+      const [x, ...mais] = await m.volta(as(HOJE, '10:05'));
+      expect([mais, x.para, titulos(x)]).toEqual([[], 'Gerente', ['Pedir a manutenção', 'Ver as câmeras', 'Já vi']]);
+      expect(linhasDe(x).slice(0, 2)).toEqual([
+        '⚠️ Câmera Cozinha, Loja Centro: sem gravar.',
+        'Ela tem imagem, e o gravador respondeu que não tem nenhuma gravação dela. Medido hoje, às 06:00. Confira no gravador se ela está marcada para gravar.',
+      ]);
+      // A medida do dia seguinte é a mesma história: nem outro aviso, nem outro pedido.
+      Object.assign(cozinha, { vista_em: la('2027-07-13', '09:00'), ...semGravar(la('2027-07-13', '06:00')) });
+      expect(await m.volta(as('2027-07-13', '10:05'))).toEqual([]);
+      expect(textos(await m.toca(quem.gerente, x, 'Pedir a manutenção'))[1]).toMatch(/Pedido aberto\./);
+      expect(await pedidos()).toMatchObject([{ titulo: 'Câmera sem gravar: Cozinha', equipamento_ref: 'Câmera 4 (Cozinha)', prioridade: 'alta' }]);
+      expect([await m.volta(as('2027-07-13', '10:20')), await abertos()]).toEqual([[], []]);
+
+      // Voltou a gravar e parou de novo: aí é outro episódio, e três juntas são um aviso só.
+      Object.assign(cozinha, { vista_em: la('2027-07-14', '09:00'), gravacao: { mais_antiga: la('2027-07-13', '12:00'), medida_em: la('2027-07-14', '06:00') } });
+      expect(await m.volta(as('2027-07-14', '10:05'))).toEqual([]);
+      for (const c of [cozinha, ...['Salão', 'Estoque'].map((nome, i) => umaCamera({ nome, canal: 5 + i, caixas: [], setor: null, relogio: null }))]) {
+        Object.assign(c, { vista_em: la('2027-07-15', '09:00'), ...semGravar(la('2027-07-15', '06:00')) });
+        if (c !== cozinha) caixa.farol.cameras.push(c);
+      }
+      const [juntas, ...outras] = await m.volta(as('2027-07-15', '10:05'));
+      expect([outras, titulos(juntas), linhasDe(juntas)[0]]).toEqual([[], ['Ver as câmeras', 'Já vi'], '⚠️ 3 câmeras sem gravar: Loja Centro.']);
+      expect(juntas.texto).toMatch(/nenhuma gravação delas: Cozinha, Salão e Estoque\.[^]*o disco do gravador/);
+      expect(await pedidos()).toHaveLength(1);
+    });
+
     it('"tem câmera sem imagem?": o que o Farol viu, para o gerente sem nada do caixa, e para o presidente com todas as lojas', async () => {
       await m.escreve(quem.gerente, 'tem câmera sem imagem?', usa('conferencia_da_loja', { assuntoDaConferencia: 'cameras' }), diz('A da cozinha.'));
       const lido = m.oQueAIaLeu();

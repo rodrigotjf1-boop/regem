@@ -3,7 +3,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { handleApiError } from '@/lib/api';
+import { apiLixo } from '@/lib/api-o-lixo';
 import { apiPreparo } from '@/lib/api-quanto-preparar';
+import { ajustesDoLixoNaTela, corpoDosAjustesDoLixo, ESCOLHAS_DE_DIAS, type AjustesDoLixo } from '@/lib/o-lixo';
 import {
   ajustesNaTela, corpoDosAjustes, emQueUnidade, FOLGA_DE_CADA, FOLGAS_EM_TUDO, HORAS_DA_LISTA, MINIMO, noCampo, O_QUE_RECEBE, PRESIDENTE_RECEBE, quantidadeEscrita, type AjustesLidos,
 } from '@/lib/quanto-preparar';
@@ -20,11 +22,12 @@ import { CampoQueSalva, Dica } from './pecas';
 
 // OS AJUSTES DO QUANTO PREPARAR (só do presidente; o gerente lê que são dele): o que entra na conta e o que ninguém muda. Só o que mudou vai à
 // porta (V16). O tamanho do pacote de cada insumo congelado se salva sozinho: é ele que põe o insumo em "Tirar do freezer". "Quem recebe" é a
-// mesma escolha de Mister › Avisos e relatórios, dita do jeito desta tela.
+// mesma escolha de Mister › Avisos e relatórios, dita do jeito desta tela. O grupo "O lixo" é de outra porta (`/lixo/ajustes`): se ela falhar, o
+// resto continua.
 
 const ID = 'preparo-ajustes';
 
-const gruposDe = (congelados: AjustesLidos['congelados'], aoGravar: () => void): GrupoDeAjustes[] => [
+const gruposDe = (congelados: AjustesLidos['congelados'], comLixo: boolean, aoGravar: () => void): GrupoDeAjustes[] => [
   {
     titulo: 'A lista',
     itens: [
@@ -38,11 +41,12 @@ const gruposDe = (congelados: AjustesLidos['congelados'], aoGravar: () => void):
     ],
     depois: <OsPacotes congelados={congelados} aoGravar={aoGravar} />,
   },
+  ...(comLixo ? [O_LIXO] : []),
   {
     titulo: 'Quem recebe',
     nota: 'Pelo WhatsApp, na conversa com o Mister. Aviso por aviso, você escolhe em Mister › Avisos e relatórios.',
     itens: [
-      { id: 'gerenteRecebe', rotulo: 'O gerente de cada loja', ajuda: 'A lista e o aviso de que um item vai acabar.', palavras: 'whatsapp mister aviso', tipo: 'chave' },
+      { id: 'gerenteRecebe', rotulo: 'O gerente de cada loja', ajuda: 'A lista, o aviso de que um item vai acabar, o lote que vence logo e a pergunta do fechamento.', palavras: 'whatsapp mister aviso', tipo: 'chave' },
       { id: 'presidenteRecebe', rotulo: 'Você', palavras: 'presidente whatsapp mister resumo', tipo: 'selecao', opcoes: PRESIDENTE_RECEBE.map((v) => ({ v, rotulo: O_QUE_RECEBE[v] })) },
     ],
   },
@@ -56,6 +60,20 @@ const gruposDe = (congelados: AjustesLidos['congelados'], aoGravar: () => void):
     ],
   },
 ];
+
+const O_LIXO: GrupoDeAjustes = {
+  titulo: 'O lixo',
+  nota: 'A pergunta, as doações e o que está para vencer ficam em Estoque › Desperdício.',
+  itens: [
+    { id: 'lixoPerguntar', rotulo: 'Perguntar no fechamento o que sobrou', ajuda: 'Com o palpite preenchido, item por item. Aparece perto da hora em que a loja costuma fechar.', palavras: 'sobra lixo desperdício fim do dia', tipo: 'chave' },
+    {
+      id: 'lixoDiasAntes', rotulo: 'Avisar o que vence antes de ser usado', ajuda: 'Só o lote que, pelo ritmo, não deve acabar até a data.', palavras: 'validade lote vencer', tipo: 'selecao',
+      opcoes: ESCOLHAS_DE_DIAS.map((n) => ({ v: String(n), rotulo: n === 1 ? '1 dia antes' : `${n} dias antes` })),
+    },
+    { id: 'lixoDoar', rotulo: 'Oferecer a doação', ajuda: 'Só para banco de alimentos ou entidade, e só o que está na validade.', palavras: 'doar doação', tipo: 'chave' },
+    { id: 'lixoNaLoja', rotulo: 'Também no computador do Regem na loja', ajuda: 'A pergunta e a doação aparecem também para quem usa o Regem pela rede da loja, mesmo sem internet.', palavras: 'local offline rede', tipo: 'chave' },
+  ],
+};
 
 /** O insumo que a loja compra congelado: com o tamanho do pacote, ele aparece na lista de tirar do freezer; vazio, não. */
 function OsPacotes({ congelados, aoGravar }: { congelados: AjustesLidos['congelados']; aoGravar: () => void }) {
@@ -97,7 +115,8 @@ function OsPacotes({ congelados, aoGravar }: { congelados: AjustesLidos['congela
 export function AjustesDoPreparo({ aoPender }: { aoPender: (quantos: number) => void }) {
   const [vez, setVez] = useState(0);
   const { l, carregar, trocar } = useLeitura(apiPreparo.ajustes, vez, 'Não consegui ler os ajustes agora.');
-  if (l.tipo === 'lendo')
+  const lixo = useLeitura(apiLixo.ajustes, 0, 'Não consegui ler os ajustes do lixo agora.');
+  if (l.tipo === 'lendo' || lixo.l.tipo === 'lendo')
     return (
       <div aria-busy="true">
         <p className="sr-only" role="status">
@@ -116,35 +135,55 @@ export function AjustesDoPreparo({ aoPender }: { aoPender: (quantos: number) => 
     return (
       <Card className="p-8 text-center text-sm">
         <b className="block">Estes ajustes são do presidente</b>
-        Você usa a lista, muda as quantidades e conta o que houve em cada dia.
+        Você usa a lista, muda as quantidades, conta o que houve em cada dia e anota o que sobrou.
       </Card>
     );
   const { v } = l;
+  const doLixo = lixo.l.tipo === 'ok' ? lixo.l.v : null;
   return (
-    <Formulario
-      dados={v}
-      aoPender={aoPender}
-      aoGravarPacote={() => setVez((x) => x + 1)}
-      aoSalvar={async (corpo) => {
-        const { valores } = await apiPreparo.salvarAjustes(corpo);
-        trocar({ ...v, valores });
-        return valores;
-      }}
-    />
+    <div className="space-y-4">
+      {lixo.l.tipo === 'erro' && (
+        <Card className="p-4">
+          <Falhou msg={lixo.l.msg} tentar={lixo.carregar} />
+        </Card>
+      )}
+      <Formulario
+        dados={v}
+        lixo={doLixo?.valores ?? null}
+        aoPender={aoPender}
+        aoGravarPacote={() => setVez((x) => x + 1)}
+        // Duas portas, uma de cada vez: se a segunda falhar, a primeira já está gravada, e só a outra fica por salvar.
+        aoSalvar={async (valores, mudaram) => {
+          const doPreparo = corpoDosAjustes(valores, mudaram);
+          const novos = Object.keys(doPreparo).length ? (await apiPreparo.salvarAjustes(doPreparo)).valores : v.valores;
+          if (novos !== v.valores) trocar({ ...v, valores: novos });
+          const oLixo = corpoDosAjustesDoLixo(valores, mudaram);
+          const novosDoLixo = doLixo && Object.keys(oLixo).length ? (await apiLixo.salvarAjustes(oLixo)).valores : doLixo?.valores;
+          if (doLixo && novosDoLixo && novosDoLixo !== doLixo.valores) lixo.trocar({ ...doLixo, valores: novosDoLixo });
+          return naTela(novos, novosDoLixo ?? null);
+        }}
+      />
+    </div>
   );
 }
+const naTela = (doPreparo: AjustesLidos['valores'], doLixo: AjustesDoLixo | null): Valores => ({ ...ajustesNaTela(doPreparo), ...(doLixo ? ajustesDoLixoNaTela(doLixo) : {}) });
 
-function Formulario({ dados, aoPender, aoGravarPacote, aoSalvar }: {
+function Formulario({ dados, lixo, aoPender, aoGravarPacote, aoSalvar }: {
   dados: AjustesLidos;
+  /** Nulo: a porta do lixo não respondeu, e o grupo não aparece. */
+  lixo: AjustesDoLixo | null;
   aoPender: (quantos: number) => void;
   aoGravarPacote: () => void;
-  aoSalvar: (corpo: ReturnType<typeof corpoDosAjustes>) => Promise<AjustesLidos['valores']>;
+  aoSalvar: (valores: Valores, mudaram: readonly string[]) => Promise<Valores>;
 }) {
   const gravarPacote = useRef(aoGravarPacote);
   gravarPacote.current = aoGravarPacote;
-  const grupos = useMemo(() => gruposDe(dados.congelados, () => gravarPacote.current()), [dados.congelados]);
-  const salvos: Valores = ajustesNaTela(dados.valores);
-  const [valores, setValores] = useState<Valores>(salvos);
+  const comLixo = lixo !== null;
+  const grupos = useMemo(() => gruposDe(dados.congelados, comLixo, () => gravarPacote.current()), [dados.congelados, comLixo]);
+  const salvos = naTela(dados.valores, lixo);
+  const [escolhidos, setValores] = useState<Valores>(salvos);
+  // O grupo do lixo que chega depois, num "Tentar de novo", entra com o que está gravado.
+  const valores: Valores = { ...salvos, ...escolhidos };
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const mudaram = alterados(grupos, valores, salvos);
@@ -162,9 +201,9 @@ function Formulario({ dados, aoPender, aoGravarPacote, aoSalvar }: {
     setSalvando(true);
     try {
       const enviados = valores;
-      const novos = await aoSalvar(corpoDosAjustes(valores, mudaram));
+      const novos = await aoSalvar(valores, mudaram);
       // O que a pessoa mudou enquanto salvava fica na tela, por salvar (V64).
-      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, ajustesNaTela(novos)));
+      setValores((agora) => valoresDepoisDeSalvar(enviados, { ...salvos, ...agora }, novos));
       toast.success('Ajustes salvos.');
       irParaOTitulo();
     } catch (e) {

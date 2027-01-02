@@ -17,7 +17,8 @@ import { FOTO_SEM_CONFIRMACAO, WHATSAPP_NAO_ACEITOU_A_FOTO, type FotoConferida }
 import { anotarNaMemoria, chaveDaMemoria } from './robo-do-outro-lado';
 import { numeroParaOCliente, pediuPorDoCanal, pedidosParaORobo } from './pedidos-do-robo';
 import { situacaoDoAgendadoParaOAtendente } from '../../common/pedido-agendado';
-import { acompanharPedido, basePublicaDoApp, type Acompanhar } from './acompanhar-pedido';
+import { acompanharPedido, basePublicaDoApp, situacaoComAVolta, type Acompanhar } from './acompanhar-pedido';
+import { pedidosQueVoltaram } from '../entregador-de-fora/corrida-do-pedido.leitura';
 import { modoEntrega } from '../entregador/modo-entrega';
 import { pedidosForaDaVez } from '../delivery/vez-do-cliente';
 import { aceitesJaAvisados } from '../delivery/pedido-envio';
@@ -1430,7 +1431,7 @@ export class WhatsappService {
         ...resto,
         numeroParaOCliente: numeroParaOCliente(r),
         pediuPor: pediuPorDoCanal(r.canal),
-        statusTexto: this.textoStatusPedido(r, cfg),
+        statusTexto: situacaoComAVolta(a, this.textoStatusPedido(r, cfg)),
         ...(enderecoNoPedido ? { enderecoNoPedido } : {}),
         ...(mudancas.has(String(id)) ? { mudancasDoCliente: mudancas.get(String(id)) } : {}),
         ...(pixDaMudanca.get(String(id))?.texto ? { pixDoPedido: pixDaMudanca.get(String(id))!.texto } : {}),
@@ -1648,6 +1649,8 @@ export class WhatsappService {
     const avisos = await avisoDeChegadaDosPedidos(this.db, tenantId, vivos);
     // A retirada do Anota AI na loja que ligou o "ficou pronto" (mig 652). Nunca rejeita.
     const prontos = await prontoAvisadoPeloRegem(this.db, tenantId, vivos);
+    // O que voltou com o entregador de fora (mig 656): no Painel segue em rota. Nunca rejeita.
+    const voltaram = await pedidosQueVoltaram(this.db, tenantId, naRua);
     for (const r of vivos) {
       const daLoja = r.status === 'despachado' && modoEntrega({ tipo: r.tipo, canal: r.canal, raw: r.raw }) !== 'logistica_canal' && r.tipo !== 'retirada';
       const espera = daLoja && foraDaVez.has(String(r.id).toLowerCase());
@@ -1662,6 +1665,7 @@ export class WhatsappService {
         prazo: prazos.get(String(r.id)) ?? null,
         avisoDeChegada: avisos.get(String(r.id)) ?? null,
         prontoAvisado: prontos.has(String(r.id)),
+        volta: voltaram.get(String(r.id)) ?? null,
         ...entregador,
         // A vez não lida: o contato do entregador não vai (pode ser que ele ainda tenha outra entrega antes).
         ...(vezNaoLida && daLoja ? { contatoDoEntregador: null } : {}),

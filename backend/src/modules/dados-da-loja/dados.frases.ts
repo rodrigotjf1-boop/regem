@@ -387,6 +387,17 @@ export function seguraPeloPedido(numeros: readonly (number | null)[]): string | 
   return `${numeros.length === 1 ? (numeros[0] == null ? 'Um pedido está' : `O pedido nº ${numeros[0]} está`) : `${numeros.length} pedidos estão`} em andamento. Os dados só saem depois da entrega.`;
 }
 
+/** Quem passou mal pode cobrar a loja depois. `ultimo`: o dia do caso mais novo, no relógio da loja. */
+export function antesDeApagarASaude(quantos: number, ultimo: string, hoje: string): string | null {
+  if (!quantos) return null;
+  const quando = diaCurto(ultimo, hoje);
+  return [
+    quantos === 1 ? `Em ${quando}, esta pessoa disse que passou mal.` : `Esta pessoa disse ${quantos} vezes que passou mal, a última em ${quando}.`,
+    'Apagar tira também o que ela contou, e é com isso que a loja se defende se ela for à Justiça ou se a Vigilância perguntar.',
+    'A lei deixa guardar o que serve para essa defesa: fale com o advogado antes.',
+  ].join(' ');
+}
+
 // ── o que aconteceu ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const ONDE_FICOU: Record<OndeFicou, string> = { pendrive: 'num pendrive, no cofre', computador: 'no computador da loja, numa pasta com senha' };
 

@@ -27,6 +27,7 @@ const PORTAS: Record<string, { vezes: number; confere?: readonly string[]; porqu
   'modules/estoque/movimentacoes.service.ts': { vezes: 4, confere: ['exigirProvaDaEntrada(', 'exigirQueCaiba(', 'desfazerProvas('] },
   'modules/estoque/produtos-planilha.service.ts': { vezes: 1, porque: 'a importação só cria produto novo, que nasce sem a marca' },
   'modules/desperdicio/desperdicio.service.ts': { vezes: 1, porque: 'a perda só tira' },
+  'modules/sobra-do-dia/doacao.service.ts': { vezes: 1, porque: 'a doação só tira' },
   'modules/vendas/vendas.service.ts': { vezes: 4, porque: 'a venda e a perda tiram; a venda cancelada devolve o que já tinha entrado' },
 };
 

@@ -20,7 +20,7 @@ import { travarInsumos } from '../../common/trava-do-insumo';
 import { conferirInsumosVivos } from '../../common/insumo-vivo';
 import type { Periodo } from '../../common/periodo';
 import { CreateDesperdicioDto } from './dto/create-desperdicio.dto';
-import { normalizarMotivo } from './motivos';
+import { normalizarMotivo, type OrigemDaPerda } from './motivos';
 import { uuidDeChave } from '../../common/id-deterministico';
 
 /** A chave da intenção que a tela manda (um uuid por gaveta aberta) — o mesmo formato das baixas do Financeiro. */
@@ -44,6 +44,8 @@ export class DesperdicioService {
     atual: string | null = null,
     txExterna?: any,
     atorId?: string | null,
+    // De onde a anotação vem (mig 673). Só quem chama por dentro diz: pela porta da tela, a perda é sempre a anotada à mão.
+    origem: OrigemDaPerda | null = null,
   ) {
     const db: any = txExterna ?? this.db;
     const unidadeRegistro = atual ?? dto.unidadeId ?? null;
@@ -239,6 +241,7 @@ export class DesperdicioService {
           itemId: dto.itemId,
           // O lote que a pessoa escolheu (EST-R1-95): a intenção, guardada para a repetição comparar.
           loteId: dto.loteId ?? null,
+          origem,
           custoUnitario: custoMedio ?? undefined,
           quantidade: String(dto.quantidade),
           unidadeMedida: dto.unidadeMedida ?? item.unidadeMedida,
@@ -258,6 +261,8 @@ export class DesperdicioService {
       const [mov] = await tx
         .insert(movimentoEstoque)
         .values({
+          // A sobra de um item num dia é uma só, mesmo respondida na loja e na nuvem ao mesmo tempo: o movimento dela também.
+          ...(origem ? { id: uuidDeChave('movimento_da_sobra', row.id) } : {}),
           tenantId,
           // A loja da perda, explícita: o gatilho só a adivinha pela origem — e o consumo do lote filtra pela loja do movimento.
           unidadeId: loja ?? undefined,

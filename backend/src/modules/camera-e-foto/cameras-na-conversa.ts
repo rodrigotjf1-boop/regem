@@ -8,7 +8,7 @@ import type { AsCamerasNaTela } from './cameras-do-farol.service';
 import { junta, plural } from './contas-das-fotos';
 import { doTexto } from './fotos-na-conversa';
 
-// AS CÂMERAS, NA CONVERSA E NO AVISO (OL4) — sem banco: o que o Farol disse de cada uma, e o pedido de manutenção da que está sem imagem.
+// AS CÂMERAS, NA CONVERSA E NO AVISO (OL4) — sem banco: o que o Farol disse de cada uma, e o pedido de manutenção da que está sem imagem ou sem gravar.
 //
 //  • VALE PARA O PRESIDENTE E PARA O GERENTE, pela régua da tela. Por isso nada daqui fala do que é só do presidente: nem qual câmera vê o quê.
 //  • NÃO SABER NÃO É ESTAR BEM: a câmera que o Farol não viu se diz assim, e a leitura de antes se diz com a hora dela.
@@ -57,7 +57,7 @@ const umaCamera = (c: Camera, t: AsCamerasNaTela, podePedir: boolean): Dados =>
   limpo({
     qual: doTexto(c.nome),
     situacao: c.parada ? `sem imagem ${desdeQuando(c)}` : c.situacao === 'nao_sei' ? 'não sei se está com imagem: o Farol não a viu nas últimas horas' : `com imagem${c.vista ? `: a última foi ${c.vista}` : ''}`,
-    vezes: quantasVezes(c) || null, manutencao: aManutencao(c, podePedir), relogio: c.relogio.situacao === 'errado' ? `o relógio do gravador está ${c.relogio.diz}: a hora da gravação sai trocada até alguém acertar` : null,
+    gravacao: c.situacao === 'nao_grava' ? `o gravador não tem nenhuma gravação dela: medido ${c.gravacao!.em}` : null, vezes: quantasVezes(c) || null, manutencao: aManutencao(c, podePedir), relogio: c.relogio.situacao === 'errado' ? `o relógio do gravador está ${c.relogio.diz}: a hora da gravação sai trocada até alguém acertar` : null,
     placa: c.placa === 'falta' ? 'falta a placa de aviso na área dela' : null,
   });
 
@@ -81,13 +81,14 @@ export function asCamerasNaConversa(telas: readonly AsCamerasNaTela[], o: { qual
 
 // ─── Pedir a manutenção ──────────────────────────────────────────────────────
 
-export type CameraDitada = { cameraId: string; pedidoId: string; camera: string };
+/** `semGravar`: o pedido é da que tem imagem e não grava. */
+export type CameraDitada = { cameraId: string; pedidoId: string; camera: string; semGravar?: true };
 
 /** O que a mensagem mostra, no aviso e na conversa. */
 export const prontoDaCamera = (lojaId: string, c: Camera, nome: string): ProntoPeloMister => ({
   lojaId, alvo: `camera:${c.id}`, titulo: 'Pedir a manutenção da câmera',
   linhas: [`Câmera: ${nome}`, c.manutencao!.descricao, 'Prioridade: alta', `O pedido aparece em ${ONDE_ACOMPANHA}`],
-  ditado: { cameraId: c.id, pedidoId: c.manutencao!.id, camera: nome } satisfies CameraDitada,
+  ditado: { cameraId: c.id, pedidoId: c.manutencao!.id, camera: nome, ...(c.parada ? {} : { semGravar: true as const }) } satisfies CameraDitada,
 });
 
 const naoParada = (c: Camera, nome: string): string =>
@@ -104,7 +105,7 @@ export function aCameraDita(telas: readonly AsCamerasNaTela[], ditado: unknown, 
   if (!achadas.length) {
     if (qual) return { erro: `Nenhuma câmera com este nome. As que existem: ${quais(todas)}.` };
     const jaPedidas = todas.filter((x) => x.c.manutencao?.pedida);
-    return { erro: jaPedidas.length ? `A manutenção já foi pedida: ${quais(jaPedidas)}. Acompanhe em ${ONDE_ACOMPANHA}.` : 'Nenhuma câmera está sem imagem agora, pelo que o Farol viu.', caminhos: PELA_TELA };
+    return { erro: jaPedidas.length ? `A manutenção já foi pedida: ${quais(jaPedidas)}. Acompanhe em ${ONDE_ACOMPANHA}.` : 'Nenhuma câmera está sem imagem nem sem gravar agora, pelo que o Farol viu.', caminhos: PELA_TELA };
   }
   const paradas = achadas.filter((x) => x.c.manutencao);
   if (!paradas.length) return { erro: naoParada(achadas[0].c, achadas[0].nome), caminhos: PELA_TELA };
@@ -117,7 +118,7 @@ export function aCameraDita(telas: readonly AsCamerasNaTela[], ditado: unknown, 
 export function oQueMudou(t: AsCamerasNaTela, d: CameraDitada): FeitoPeloMister | null {
   const c = t.cameras.find((x) => x.id === d.cameraId);
   if (c?.manutencao?.id === d.pedidoId) return c.manutencao.pedida ? { feito: true, texto: `A manutenção desta câmera já estava pedida. Acompanhe em ${ONDE_ACOMPANHA}.` } : null;
-  const agora = !c ? 'o Farol não conta mais esta câmera' : c.manutencao ? 'ela voltou e parou de novo depois desta mensagem' : c.situacao === 'nao_sei' ? 'agora não sei como ela está, porque o Farol não a viu nas últimas horas' : 'ela voltou a ter imagem';
+  const agora = !c ? 'o Farol não conta mais esta câmera' : c.manutencao ? (c.parada && !d.semGravar ? 'ela voltou e parou de novo depois desta mensagem' : 'o que ela tem mudou depois desta mensagem') : c.situacao === 'nao_sei' ? 'agora não sei como ela está, porque o Farol não a viu nas últimas horas' : d.semGravar ? 'o gravador voltou a gravar a câmera' : 'ela voltou a ter imagem';
   return { feito: false, texto: `${agora}. Nada foi pedido. Está em ${ONDE_FICAM_AS_CAMERAS}.` };
 }
 export const PEDIDO_ABERTO = `Pedido aberto. Acompanhe em ${ONDE_ACOMPANHA}.`;
@@ -134,6 +135,21 @@ export const avisoDasCameras = (cs: readonly Camera[], loja: string | null): Tex
   titulo: `${plural(cs.length, 'câmera', 'câmeras')} sem imagem${loja ? `: ${loja}` : ''}`,
   detalhe: [`Pararam juntas${cs[0].parada?.desde ? `, ${cs[0].parada.desde}` : ''}: ${junta(cs.slice(0, CAMERAS_NA_CONVERSA).map((c) => doTexto(c.nome)))}.`, 'Quando param juntas, costuma ser o gravador, a energia ou a rede: veja isso antes de pedir a manutenção de cada uma.'].join('\n\n'),
 });
+/** A que tem imagem e não grava: quem olha a tela não percebe, e só descobre quando precisa do vídeo. */
+export const avisoSemGravar = (cs: readonly Camera[], loja: string | null): TextoDoAviso =>
+  cs.length === 1
+    ? {
+        titulo: `${aCamera(cs[0].nome)}${loja ? `, ${loja}` : ''}: sem gravar`,
+        detalhe: `Ela tem imagem, e o gravador respondeu que não tem nenhuma gravação dela. Medido ${cs[0].gravacao!.em}. Confira no gravador se ela está marcada para gravar.`,
+      }
+    : {
+        titulo: `${plural(cs.length, 'câmera', 'câmeras')} sem gravar${loja ? `: ${loja}` : ''}`,
+        detalhe: [
+          `Elas têm imagem, e o gravador respondeu que não tem nenhuma gravação delas: ${junta(cs.slice(0, CAMERAS_NA_CONVERSA).map((c) => doTexto(c.nome)))}.`,
+          'Quando são várias, costuma ser o disco do gravador: veja isso antes de pedir a manutenção de cada uma.',
+        ].join('\n\n'),
+      };
 export const SEM_RESPOSTA_DA_CAMERA = 'o que acontecer na frente dela fica sem imagem';
+export const SEM_RESPOSTA_SEM_GRAVAR = 'o que acontecer na frente dela não fica gravado';
 export const JA_VI = `Certo. Ela continua em ${ONDE_FICAM_AS_CAMERAS} até voltar.`;
 export const VER_AS_CAMERAS = { titulo: 'Ver as câmeras', rota: ROTA_DAS_CAMERAS, diz: `Está em ${ONDE_FICAM_AS_CAMERAS}.` };

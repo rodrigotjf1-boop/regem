@@ -20,6 +20,9 @@ export type DeForaNoPedido = {
   codigo: string | null;
 };
 
+/** O entregador de fora não entregou: o pedido está voltando com ele, ou já chegou de volta à loja. */
+export type VoltaDoPedido = { naLoja: boolean; em: Date };
+
 const MENOS_QUE_ISTO_NAO_PROMETE_MS = 3 * 60_000;
 
 /**
@@ -38,7 +41,7 @@ export async function corridaDoPedido(db: Pick<DrizzleDB, 'execute'>, tenantId: 
         join entrega_fora_corrida c on c.id = cp.corrida_id and c.tenant_id = cp.tenant_id
         join pedido_externo p on p.id = cp.pedido_id and p.tenant_id = cp.tenant_id
        where cp.tenant_id = ${tenantId}::uuid and cp.pedido_id = ${pedidoId}::uuid and p.entregador_id is null
-         and c.pegou_em is not null and c.voltou_em is null and c.cancelou_em is null
+         and c.pegou_em is not null and c.voltando_em is null and c.voltou_em is null and c.cancelou_em is null
        order by c.pediu_em desc, c.id limit 1`);
     const l = (r?.rows ?? r ?? [])[0];
     if (!l) return null;
@@ -52,4 +55,31 @@ export async function corridaDoPedido(db: Pick<DrizzleDB, 'execute'>, tenantId: 
   } catch {
     return null;
   }
+}
+
+/**
+ * QUAIS DESTES PEDIDOS VOLTARAM COM O DE FORA? No Painel o pedido continua "em rota" até alguém levar de novo, e o atendente e a página do
+ * cliente diriam que ele está a caminho. Conta a última corrida que pegou o pedido: a outra que a loja chamou depois, e que ainda não o
+ * buscou, não muda nada para o cliente. O que alguém da casa levou é dele. Vazio com a peça desligada (sem ler o banco) e em qualquer falha.
+ */
+export async function pedidosQueVoltaram(db: Pick<DrizzleDB, 'execute'>, tenantId: string, pedidos: readonly string[]): Promise<Map<string, VoltaDoPedido>> {
+  const voltaram = new Map<string, VoltaDoPedido>();
+  if (!entregadorDeForaLigado() || !pedidos.length) return voltaram;
+  try {
+    const r: any = await db.execute(sql`
+      select distinct on (cp.pedido_id) cp.pedido_id::text as id, c.voltando_em, c.voltou_em
+        from entrega_fora_corrida_pedido cp
+        join entrega_fora_corrida c on c.id = cp.corrida_id and c.tenant_id = cp.tenant_id
+        join pedido_externo p on p.id = cp.pedido_id and p.tenant_id = cp.tenant_id
+       where cp.tenant_id = ${tenantId}::uuid and cp.pedido_id in (${sql.join(pedidos.map((id) => sql`${id}::uuid`), sql`, `)})
+         and p.status = 'despachado' and p.entregador_id is null and c.pegou_em is not null
+       order by cp.pedido_id, c.pediu_em desc, c.id`);
+    for (const l of (r?.rows ?? r ?? []) as any[]) {
+      const em = l.voltou_em ?? l.voltando_em;
+      if (em) voltaram.set(String(l.id), { naLoja: l.voltou_em != null, em: new Date(em) });
+    }
+  } catch {
+    voltaram.clear();
+  }
+  return voltaram;
 }

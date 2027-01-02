@@ -122,6 +122,11 @@ export const TABELAS_SYNC: TabelaSync[] = [
   // A foto certa de cada tarefa (mig 654): só a NUVEM escreve → só DESCE. O servidor da loja precisa dela para reconhecer, sem internet, a mesma
   // foto mandada em dois dias. Sem chave estrangeira para a tarefa: pode chegar antes dela.
   { tabela: 'foto_certa', direcao: 'desce', cursor: 'updated_at' },
+  // O lixo (mig 673): o ajuste da empresa, o lote que se usa antes e a mudança em teste. Só a NUVEM escreve → só DESCEM. É o ajuste que
+  // mostra, no computador da loja, a pergunta do fim do dia e a doação.
+  { tabela: 'lixo_ajuste', direcao: 'desce', cursor: 'updated_at' },
+  { tabela: 'lote_primeiro', direcao: 'desce', cursor: 'updated_at' },
+  { tabela: 'lixo_mudanca', direcao: 'desce', cursor: 'updated_at' },
   { tabela: 'kds_cor_config', direcao: 'ambos', cursor: 'updated_at' },
   // O que o painel manda cada KDS mostrar (mig 338, o mapa dos entregadores): marcado na nuvem desce, marcado na loja
   // sobe. Uma linha por KDS (o id é o do equipamento), então as duas pontas geram a mesma e o LWW resolve. Depois de
@@ -188,6 +193,10 @@ export const TABELAS_SYNC: TabelaSync[] = [
   // A prova da entrada de cada destilado (mig 635): nasce onde a mercadoria foi recebida, na loja ou na nuvem, e a mesma nota não pode
   // entrar duas vezes por pontas diferentes → SOBE E DESCE. O id vem de quem recebeu; só muda quando o recebimento é desfeito.
   { tabela: 'destilado_entrada', direcao: 'ambos', cursor: 'updated_at' },
+  // O que a loja respondeu no fim do dia e o alimento doado (mig 673): a equipe responde na loja, com ou sem internet, e o gerente vê e
+  // responde de fora → SOBE E DESCE. O id da resposta sai da loja, do dia e do item; o da doação, de quem registrou. Sem chave entre elas.
+  { tabela: 'lixo_resposta', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'doacao_alimento', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', direcao: 'ambos', cursor: 'atualizado_em' },
   { tabela: 'alerta_estoque', direcao: 'ambos', cursor: 'atualizado_em' },
   // Cupom: criado na nuvem (campanha/marketing) e precisa ser honrado no PDV local —
@@ -597,6 +606,8 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   'salao_na_conta',
   // A foto certa (mig 654): idem (uma linha por versão de cada foto certa).
   'foto_certa',
+  // O lixo e a doação (mig 673): idem (o ajuste é uma linha por empresa; as respostas e as doações são poucas por dia).
+  'lixo_ajuste', 'lote_primeiro', 'lixo_mudanca', 'lixo_resposta', 'doacao_alimento',
   // O histórico do pedido alterado (mig 362): o que a nuvem gravou antes de a loja receber o `.zip` desce.
   'pedido_alteracao',
   // A trava do pedido em alteração (mig 517): idem (poucas linhas, de vida curta).
@@ -748,6 +759,8 @@ export const LOJA_COLUNA = new Set<string>([
   'salao_na_conta',
   // A foto certa (mig 654): a de cada loja.
   'foto_certa',
+  // O lixo e a doação (mig 673): tudo é de uma loja só, menos o ajuste, que é da empresa.
+  'lote_primeiro', 'lixo_mudanca', 'lixo_resposta', 'doacao_alimento',
 ]);
 
 export const LOJA_PELO_PAI: Record<string, (uid: string) => SQL> = {

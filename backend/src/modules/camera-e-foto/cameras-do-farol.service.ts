@@ -7,7 +7,7 @@ import { lerCameras, type CamerasLidas } from '../dados-da-loja/cameras-lidas';
 import { ehPresidente, exigirDaLoja, proibido, TEXTOS } from '../dados-da-loja/dados.comum';
 import { lerAjustes } from '../dados-da-loja/os-ajustes';
 import { lojaLigadaAoCliente } from '../integracao-api/validar-token-integracao';
-import { aCameraNaTela, asCamerasQueVieram, comecoDaParada, comOComecoDaParada, ORDEM_DAS_CAMERAS, pedidoDaCamera, type CameraNaTela } from './cameras-do-farol';
+import { aCameraNaTela, asCamerasQueVieram, comecoDaParada, comOComecoDaParada, comOComecoSemGravar, ORDEM_DAS_CAMERAS, pedidoDaCamera, type CameraNaTela } from './cameras-do-farol';
 import { brs } from './contas-das-fotos';
 import { configuracaoDoRecorte, FarolRecorteCliente } from './farol-recorte.cliente';
 import { asLojasDe, exigirCaixa, instante, linhas, lojaDaTela, RelogioDaPeca, type Executor } from './foto.comum';
@@ -81,12 +81,13 @@ export class CamerasDoFarolService {
       .map((c) => ({ c, na: aCameraNaTela(c, { daLoja, relogio: loja.relogio, hoje: loja.hoje, agora, presidente }) }))
       .sort((a, b) => ORDEM_DAS_CAMERAS[a.na.situacao] - ORDEM_DAS_CAMERAS[b.na.situacao] || (a.c.canal ?? 9999) - (b.c.canal ?? 9999) || (a.c.id < b.c.id ? -1 : 1));
     const pedidos = new Map(cameras.filter((x) => x.na.parada || comecoDaParada(x.c) !== null).map((x) => [x.c.id, uuidDeChave('camera-parada', loja.id, x.c.id, String(comecoDaParada(x.c) ?? ''))]));
-    const abertos = await this.osQueJaForamPedidos(this.db, tenantId, [...pedidos.values()]);
+    const semGravar = new Map(cameras.filter((x) => x.na.situacao === 'nao_grava').map((x) => [x.c.id, uuidDeChave('camera-sem-gravar', loja.id, x.c.id, String(x.c.semGravarEm ?? ''))]));
+    const abertos = await this.osQueJaForamPedidos(this.db, tenantId, [...pedidos.values(), ...semGravar.values()]);
     const tela: AsCamerasNaTela = {
       loja: { id: loja.id, nome: loja.nome }, farol: !ligada ? 'sem_ligacao' : leitura?.falha === 'farol_velho' ? 'velho' : leitura?.falha ? 'fora' : 'pronto', lidoEm: quando(leitura?.lidoEm ?? null),
       deAntes: !!leitura?.falha && leitura.lidoEm !== null, programa: leitura && leitura.programaLigado !== null ? { ligado: leitura.programaLigado, visto: quando(leitura.programaVistoEm) } : null,
       cameras: cameras.map(({ c, na }) => {
-        const id = na.parada ? pedidos.get(c.id) : undefined;
+        const id = na.parada ? pedidos.get(c.id) : semGravar.get(c.id);
         return { ...na, manutencao: id ? { id, ...pedidoDaCamera(c, na), pedida: abertos.has(id) } : null };
       }),
       guardaDias: daLoja.tem === true ? daLoja.guardaDias : null,
@@ -104,7 +105,7 @@ export class CamerasDoFarolService {
     if (antes && agora - antes.tentouEm < LEITURA_VALE && agora >= antes.tentouEm) return antes;
     const veio = await this.farol.cameras(lojaId);
     const veioCerto = veio.ok ? asCamerasQueVieram(veio.corpo) : null;
-    const lida = veioCerto && { ...veioCerto, cameras: comOComecoDaParada(antes?.cameras ?? [], veioCerto.cameras) };
+    const lida = veioCerto && { ...veioCerto, cameras: comOComecoSemGravar(antes?.cameras ?? [], comOComecoDaParada(antes?.cameras ?? [], veioCerto.cameras)) };
     const falha = veio.ok ? (lida ? null : 'resposta_torta') : veio.falha;
     await this.db.execute(
       lida

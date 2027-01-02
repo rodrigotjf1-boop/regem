@@ -10,7 +10,10 @@ export const SITUACOES_DO_PREPARO = ['abrir', 'mostra', 'cedo', 'tem', 'aberta']
 export type SituacaoDoPreparo = (typeof SITUACOES_DO_PREPARO)[number];
 export const SITUACOES_DA_CONTA = ['mostra', 'vivo', 'cedo', 'oferece'] as const;
 export type SituacaoDaConta = (typeof SITUACOES_DA_CONTA)[number];
-export type DeQuemEOTem = 'estoque' | 'pessoa';
+/** `guardado`: o que alguém guardou com etiqueta no fim do dia, e ainda vale. */
+export type DeQuemEOTem = 'estoque' | 'pessoa' | 'guardado';
+/** O que fez a lista pedir menos do que a conta: o lote a usar primeiro, ou a quantidade menor que alguém testa naquele dia da semana. */
+export type FreioDaLista = { tipo: 'lote'; codigo: string | null; validade: string | null; resta: number } | { tipo: 'teste'; teto: number; menos: number; ficou: boolean };
 
 export type OrdemDaLinha = { quantidade: number; unidade: string; abertaAs: string; comeca: string | null; pronto: string | null; pronta: boolean; quantas: number };
 export type LinhaNaTela = {
@@ -34,6 +37,8 @@ export type LinhaNaTela = {
   desdeQuando: string;
   semanaPassada: { dia: string; saiu: number } | null;
   ordem: OrdemDaLinha | null;
+  /** Só vem quando a lista pede menos do que a conta. */
+  freio?: FreioDaLista;
 };
 
 /** `podeContar`: a loja viveu a data menos vezes do que a conta pede. `mandou`: alguém mandou contar mesmo assim, e pode desfazer. */
@@ -241,7 +246,17 @@ export const DA_CONTA: Record<SituacaoDaConta, { tom: Tom; nome: string }> = {
 export function oQueFazer(l: LinhaNaTela): { texto: string; forte: boolean; apoio: string | null } {
   if (l.ordem) return { texto: quantidade(l.ordem.quantidade, l.ordem.unidade), forte: true, apoio: l.ordem.quantas > 1 ? `Em ${l.ordem.quantas} ordens` : null };
   if (l.fazer === null) return { texto: 'Não sei', forte: false, apoio: l.deveSair === null ? null : 'A receita rende noutra unidade' };
-  return l.fazer ? { texto: quantidade(l.fazer, l.unidade), forte: true, apoio: null } : { texto: 'Nada', forte: false, apoio: null };
+  const apoio = l.freio ? (l.freio.tipo === 'lote' ? 'Usar primeiro o lote que já tem' : freioDito(l.freio, l.unidade, '').titulo) : null;
+  return l.fazer ? { texto: quantidade(l.fazer, l.unidade), forte: true, apoio } : { texto: 'Nada', forte: false, apoio };
+}
+/** Por que a lista pede menos do que a conta. */
+export function freioDito(f: FreioDaLista, unidade: string, hoje: string): { titulo: string; texto: string } {
+  if (f.tipo === 'lote')
+    return {
+      titulo: 'Usar primeiro o que já tem',
+      texto: `${f.codigo ? `Lote ${f.codigo}: restam` : 'Restam'} ${quantidade(f.resta, unidade)}${f.validade ? `, até ${diaBr(f.validade, hoje || f.validade)}` : ''}. Não preparar mais enquanto ele não acabar.`,
+    };
+  return { titulo: f.ficou ? 'Fazer menos neste dia' : 'Mudança em teste', texto: `No máximo ${quantidade(f.teto, unidade)} hoje: ${quantidade(f.menos, unidade)} a menos do que a loja fazia, porque sobrava.` };
 }
 /** A coluna "Começar". Sem a hora de ficar pronto, ou sem o tempo medido, a hora não aparece, e o apoio diz o que falta. */
 export function quandoComecar(l: LinhaNaTela): { texto: string; apoio: string | null } {
@@ -367,6 +382,7 @@ export function topoDaConta(r: ItemDoPreparo): Topo {
       texto: `Foi aberta às ${l.ordem.abertaAs}. ${l.ordem.quantas > 1 ? `São ${l.ordem.quantas} ordens, com ${q}` : `São ${q}`}${l.ordem.comeca ? `, a partir das ${l.ordem.comeca}` : ''}.`,
     };
   }
+  if (l.freio?.tipo === 'lote') return { tom: 'info', ...freioDito(l.freio, l.unidade, hoje) };
   if (l.situacao === 'tem') return { tom: 'ok', titulo: 'Não precisa fazer', texto: 'O que está pronto dá para hoje.' };
   if (l.situacao === 'cedo')
     return { tom: 'info', titulo: 'Ainda não dá', texto: `A primeira saída que vi foi em ${diaBr(l.desdeQuando, hoje)}. Preciso de ${MINIMO} ${semanas(hoje)} ${semOQue(r.chuvaEDatas)}, e ${l.falta?.vistos ? `só vi ${l.falta.vistos}` : `ainda não vi ${noGenero(hoje, 'nenhuma', 'nenhum')}`}.` };
@@ -396,9 +412,10 @@ export function linhasDaConta(r: ItemDoPreparo): ParcelaDaConta[] {
     if (a) L.push({ nome: a.nome, apoio: `A loja vende ${aMais(a.variacao)}. Medi ${quantos(a.vezes, 'vez', 'vezes')}`, valor: comSinal(a.soma, q(a.soma)) });
   if (c.folga) L.push({ nome: `Folga de ${c.folga.pct}%`, apoio: c.folgaEmTudo ? 'A mesma em tudo, pelos ajustes' : c.custaCaro ? 'Se sobrar, custa caro' : 'Se sobrar, custa pouco', valor: `+${q(c.folga.soma)}` });
   if (c.tem === null) L.push({ nome: 'O que já tem pronto', apoio: 'Não sei. Se tiver, diga em "O que já tem"', valor: 'Nada' });
-  else if (c.tem > 0) L.push({ nome: 'Já tem pronto', apoio: c.temDeQuem === 'pessoa' ? 'Alguém da loja contou hoje' : 'No estoque, dentro da validade', valor: menos(c.tem) });
+  else if (c.tem > 0) L.push({ nome: 'Já tem pronto', apoio: c.temDeQuem === 'pessoa' ? 'Alguém da loja contou hoje' : c.temDeQuem === 'guardado' ? 'Guardado com etiqueta no fim do dia' : 'No estoque, dentro da validade', valor: menos(c.tem) });
   if (c.saiuHoje > 0) L.push({ nome: 'Já saiu hoje', apoio: 'A conta é do dia inteiro', valor: menos(c.saiuHoje) });
   if (c.aCaminho > 0) L.push({ nome: 'Nas ordens de hoje', apoio: 'Ainda vai ficar pronto', valor: menos(c.aCaminho) });
+  if (l.freio) L.push(l.freio.tipo === 'lote' ? { nome: 'Usar primeiro o lote', apoio: 'Enquanto ele não acabar, a lista não pede mais', valor: 'Nada' } : { nome: freioDito(l.freio, l.unidade, hoje).titulo, apoio: 'O máximo para hoje, porque sobrava', valor: q(l.freio.teto) });
   if (l.fazer !== null) L.push({ nome: 'Fazer', apoio: l.fazer ? `De ${num(l.passo ?? 0)} em ${quantidade(l.passo ?? 0, l.unidade)}` : 'Já tem o bastante', valor: l.fazer ? quantidade(l.fazer, l.unidade) : 'Nada', total: true });
   return L;
 }

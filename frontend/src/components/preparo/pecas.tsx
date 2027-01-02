@@ -147,9 +147,15 @@ export function CampoQueSalva({ rotulo, dica, tipo, sufixo, gravado, podeVazio =
 
 /**
  * O envio de um diálogo. A recusa que diz que a tela está velha relê e fecha; `perguntou` fica com a que o próprio diálogo sabe responder.
- * Tentar de novo é seguro em todas as portas daqui: a ordem que já existe volta como a mesma.
+ * Tentar de novo é seguro em todas as portas daqui: a ordem que já existe volta como a mesma. `releia`: as recusas de outra tela.
  */
-export function useEnvio({ falha, aoMudar, aoFechar, perguntou }: { falha: string; aoMudar: () => void; aoFechar: () => void; perguntou?: (e: ApiError) => string | null }) {
+export function useEnvio({ falha, aoMudar, aoFechar, perguntou, releia: recusas = PEDE_RELER }: {
+  falha: string;
+  aoMudar: () => void;
+  aoFechar: () => void;
+  perguntou?: (e: ApiError) => string | null;
+  releia?: ReadonlySet<string>;
+}) {
   const aberto = useAberto();
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
@@ -166,7 +172,7 @@ export function useEnvio({ falha, aoMudar, aoFechar, perguntou }: { falha: strin
       const pergunta = e instanceof ApiError ? perguntou?.(e) : null;
       if (pergunta) return setErro(pergunta);
       const motivo = handleApiError(e, falha);
-      const releia = e instanceof ApiError && !!e.code && PEDE_RELER.has(e.code);
+      const releia = e instanceof ApiError && !!e.code && recusas.has(e.code);
       if (releia) aoMudar();
       if (aberto.current && !releia) return setErro(motivo);
       toast.error(motivo, 9000);
