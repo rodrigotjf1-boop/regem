@@ -78,7 +78,7 @@ describe('o inventário das integrações em uso', () => {
   const pelaVersao = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
   const flutter = INTEGRACOES_EM_USO.find((i) => i.id === 'flutter')!.versaoEmUso!;
 
-  it.each(['app-atendimento', 'app-entregador'])('%s: o Gradle, o AGP e o Kotlin servem ao Flutter em uso', (app) => {
+  it.each(['app-atendimento', 'app-entregador', 'app-mister'])('%s: o Gradle, o AGP e o Kotlin servem ao Flutter em uso', (app) => {
     const minimo = MINIMOS_DO_FLUTTER[flutter];
     expect({ flutter, comMinimos: !!minimo }).toEqual({ flutter, comMinimos: true });
     const gradle = doApp(app, 'gradle/wrapper/gradle-wrapper.properties', /gradle-([\d.]+)-(?:all|bin)\.zip/);

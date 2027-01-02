@@ -597,6 +597,18 @@ export class MisterFerramentasService {
     return this.escopoDaPessoa(tenantId, colaboradorId, p);
   }
 
+  /**
+   * O escopo de quem está logado. Na tela do Regem, ela entrou com a senha. No aplicativo do Mister (mig 674), ela entrou pelo WhatsApp:
+   * vale a mesma régua da conversa de lá, com o PIN da sessão quando a empresa o pede.
+   */
+  async escopoDeQuemEntrou(user: { tenantId: string; colaboradorId: string; celularDoMister?: string | null }): Promise<EscopoDoMister | null> {
+    if (!user.celularDoMister) return this.escopoDaTela(user.tenantId, user.colaboradorId);
+    const [v] = linhas(
+      await this.db.execute(sql`select telefone from mister_vinculo where tenant_id = ${user.tenantId}::uuid and colaborador_id = ${user.colaboradorId}::uuid and ligado_em is not null and telefone is not null`),
+    );
+    return v ? this.escopo(user.tenantId, user.colaboradorId, String(v.telefone)) : null;
+  }
+
   private async escopoDaPessoa(tenantId: string, colaboradorId: string, p: any): Promise<EscopoDoMister | null> {
     if (!p || (p.nivel !== 'presidente' && p.nivel !== 'gerente')) return null;
     const unidadeId: string | null = p.unidadeId ?? null;

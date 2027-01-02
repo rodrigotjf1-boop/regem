@@ -13,7 +13,7 @@ const ENDERECO = 'R. Visconde de Pirajá, 414, sala 718 — Rio de Janeiro/RJ, C
 // simplesmente não renderiza — melhor omitir do que publicar número errado.
 const CNPJ = '67.748.508/0001-43';
 // Data da última revisão do texto. Atualize ao mexer no conteúdo.
-const ATUALIZADO_EM = '25 de dezembro de 2026';
+const ATUALIZADO_EM = '2 de janeiro de 2027';
 const CONTATO = 'suporte@dmsregem.com';
 
 // Política de Privacidade pública (LGPD). Mesmo padrão visual das outras páginas
@@ -255,6 +255,17 @@ const SECOES: Secao[] = [
                   a localização
                 </td>
                 <td>App do entregador</td>
+              </tr>
+              <tr>
+                <td>Aplicativo Mister</td>
+                <td>
+                  De quem administra a empresa e usa o app: o número do celular, o código de entrada, o
+                  nome e o sistema do aparelho, a versão do app, uma chave que o próprio aparelho cria
+                  para provar que é ele, o que a pessoa escreve ao Mister e as respostas. A digital e o
+                  rosto nunca saem do celular: o app só recebe dele a resposta de que reconheceu a
+                  pessoa. O app não lê a localização, os contatos nem as fotos
+                </td>
+                <td>Informado pela pessoa ou gerado quando ela entra no app e o usa</td>
               </tr>
               <tr>
                 <td>Operação</td>
@@ -583,6 +594,11 @@ const SECOES: Secao[] = [
             vai ao cliente numa mensagem do WhatsApp (o da loja ou o dele).
           </li>
           <li>
+            <strong>Aplicativo Mister:</strong> o número digitado na entrada e o código, por até 3 dias;
+            o aparelho, enquanto estiver ligado e por mais 180 dias depois de desligado, como prova de
+            quem tinha acesso; o que foi escrito ao Mister, por até 90 dias.
+          </li>
+          <li>
             <strong>Fotos:</strong> até a data de expurgo definida pela empresa, quando são
             eliminadas automaticamente.
           </li>
@@ -675,7 +691,8 @@ const SECOES: Secao[] = [
         </div>
         <p>
           <strong>Como pedir a exclusão dos seus dados</strong> — vale também para quem usa os apps
-          Regem Entregador e Regem Atendimento:
+          Regem Entregador, Regem Atendimento e Mister. No Mister, a própria pessoa apaga na hora, no
+          app, os aparelhos, os ajustes e as respostas que denunciou. Para o resto:
         </p>
         <ol>
           <li>

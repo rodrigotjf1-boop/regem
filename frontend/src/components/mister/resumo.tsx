@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Selo, texto2, type Tom } from '@/components/ui/lista';
 import type { EstadoDaChave } from '@/components/mister/ia-e-uso';
+import { CartaoDoAppDoMister } from '@/components/mister/celulares';
 import { CartaoDoMarketingDoMister, cartaoDaResposta, estadoDoMarketing, type LeituraDoCartao } from '@/components/mister/cartao-marketing';
 
 // MISTER › RESUMO (versão 1 do protótipo `mockups/regem-mister.html`, aprovada em 13/11/2026; a tela de entrada do
@@ -228,6 +229,9 @@ export function ResumoDoMister({ aoAbrir }: { aoAbrir: (p: ParteDoMister) => voi
           </>
         )}
       </Card>
+
+      {/* App F1 (mig 674): só na empresa que tem o aplicativo. */}
+      <CartaoDoAppDoMister ligadas={lista?.dado ? (lista.dado.pessoas ?? []).filter((p) => p.ligado).length : null} aoAbrir={() => aoAbrir('pessoas')} />
 
       <CartaoDoMarketingDoMister leitura={marketing} aoTentar={lerMarketing} aoVerAvisos={() => aoAbrir('avisos')} />
 

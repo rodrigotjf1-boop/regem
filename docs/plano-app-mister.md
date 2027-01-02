@@ -646,6 +646,28 @@ chega ao app; o gerente só vê a loja dele; a troca de loja nunca mistura dado;
 "Desfazer" volta à loja de antes; código vencido, repetido ou de outro número é recusado; aparelho desligado perde a
 sessão; os rótulos medidos em 320, 360 e 412 dp, com letra normal e 130%.
 
+**App F1, como ficou (02/01/2027; mig 674, só nuvem; desligada de fábrica, `APP_DO_MISTER=1` no serviço da nuvem e a empresa
+liberada no Console › App do Mister).**
+- **Entrar:** o número do celular já ligado ao Mister no WhatsApp e um código de 6 dígitos que chega por lá (vale 10 minutos,
+  3 tentativas). Quem falou com o Mister nas últimas 24 horas recebe a mensagem comum; fora disso, sai pelo modelo de código da
+  Meta, se aprovado, e sem ele a tela abre o WhatsApp com a frase pronta, e a resposta traz o código. A resposta da tela é a
+  mesma para o número que existe e o que não existe. **Sem SMS de reserva:** só entra quem já usa o WhatsApp do Mister, e o SMS
+  pediria um fornecedor pago.
+- **O celular:** uma chave criada no cofre do aparelho (P-256), que nunca sai dele. A sessão dura 30 minutos, só abre as rotas
+  do aplicativo e se renova com a assinatura da chave. Desligar o WhatsApp da pessoa, trocar o número, tirar o acesso ou tirar
+  a empresa corta na hora. O presidente desliga o celular de qualquer pessoa em Mister › Pessoas; cada um, o próprio.
+- **O que aparece:** o Início (o que espera por você, as vendas até agora contra o mesmo trecho da semana passada, o caixa, as
+  áreas e três perguntas prontas), Lojas, a barra "Pedir ao Mister", a conversa (a mesma do WhatsApp, com gráfico, PDF, botões e o PIN)
+  e Ajustes (tema, letra, a loja ao abrir, os aparelhos, sair e excluir a conta do app). É a moldura da versão 3: a App F8 acrescenta
+  as formas da resposta. E-mails e Arquivos não aparecem.
+- **As regras são as do WhatsApp**, e não as da tela do Regem: a loja de cada um, "Ver valores em R$" e a sessão com PIN da
+  empresa. Abrir o aplicativo conta como conversa para os 60 dias do WhatsApp ligado.
+- **Denunciar** guarda só qual resposta foi e o motivo escrito. O console vê contagens e esse motivo, nunca o texto da conversa,
+  o número nem o nome de quem usa.
+- **Fica para depois:** trocar de loja pelo pedido escrito ("quero a loja do Centro") e o andamento da resposta em partes (o
+  aplicativo espera a resposta inteira); "Todas as lojas" somadas (F3); a voz (F2); os avisos no celular (F4); o iPhone. O
+  limite e a cobrança por empresa entram quando o aplicativo for vendido: por enquanto, liberar é um botão da Diretoria.
+
 **App F2 — a voz gravada.** Servidor: o áudio do app em AAC, com a duração medida antes de gastar; a transcrição e a voz pelo
 caminho do WhatsApp; o "escreve isso"; trocar de loja por voz. App: "segure para falar", o sinal de gravação, o texto
 entendido, "Ouvir as respostas"; no Android, o serviço de microfone declarado no Play. Regem web: o ajuste "Responder em

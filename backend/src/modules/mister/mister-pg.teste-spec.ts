@@ -1424,17 +1424,19 @@ export function testesDoMisterComPostgres(): void {
           ['mister_aviso', 'nao_pedido'],
           ['mister_resumo_pronto', 'nao_pedido'],
           ['mister_aviso_obrigatorio', 'nao_pedido'],
+          ['mister_codigo_do_app', 'nao_pedido'],
         ]);
         expect(numero.pedidos.every((p) => p.url.includes(`/${WABA}/message_templates`))).toBe(true);
-        // O pedido: os três modelos, na conta do número do Mister, com o texto do código.
+        // O pedido: os quatro modelos, na conta do número do Mister, com o texto do código. O do aplicativo (mig 674) é da categoria de autenticação.
         numero.pedidos.length = 0;
         const r = await consoleDoMister.pedirModelos();
-        expect(r.pedidos).toEqual(['mister_aviso', 'mister_resumo_pronto', 'mister_aviso_obrigatorio']);
+        expect(r.pedidos).toEqual(['mister_aviso', 'mister_resumo_pronto', 'mister_aviso_obrigatorio', 'mister_codigo_do_app']);
         expect(r.recusas).toEqual([]);
-        expect(r.modelos.map((m) => m.situacao)).toEqual(['em_analise', 'em_analise', 'em_analise']);
+        expect(r.modelos.map((m) => m.situacao)).toEqual(['em_analise', 'em_analise', 'em_analise', 'em_analise']);
         const posts = numero.pedidos.filter((p) => p.metodo === 'POST');
-        expect(posts.map((p) => p.url)).toEqual(Array(3).fill(`https://graph.facebook.com/v25.0/${WABA}/message_templates`));
+        expect(posts.map((p) => p.url)).toEqual(Array(4).fill(`https://graph.facebook.com/v25.0/${WABA}/message_templates`));
         expect(posts[0].corpo).toMatchObject({ name: 'mister_aviso', language: 'pt_BR', category: 'UTILITY' });
+        expect(posts[3].corpo).toMatchObject({ name: 'mister_codigo_do_app', language: 'pt_BR', category: 'AUTHENTICATION' });
         // Pedir de novo não pede nada (já estão na Meta); aprovado e recusado aparecem com a categoria e o motivo.
         numero.pedidos.length = 0;
         expect((await consoleDoMister.pedirModelos()).pedidos).toEqual([]);
@@ -1450,6 +1452,7 @@ export function testesDoMisterComPostgres(): void {
           ['aprovado', 'marketing', null],
           ['recusado', 'utility', 'INVALID_FORMAT'],
           ['em_analise', 'utility', null],
+          ['em_analise', 'authentication', null],
         ]);
         // A Meta recusa o pedido: o motivo volta, e nada quebra.
         numero.modelosDaMeta = [];
@@ -1460,6 +1463,7 @@ export function testesDoMisterComPostgres(): void {
           { nome: 'mister_aviso', motivo: 'O corpo tem parâmetros demais.' },
           { nome: 'mister_resumo_pronto', motivo: 'O corpo tem parâmetros demais.' },
           { nome: 'mister_aviso_obrigatorio', motivo: 'O corpo tem parâmetros demais.' },
+          { nome: 'mister_codigo_do_app', motivo: 'O corpo tem parâmetros demais.' },
         ]);
         // Sem o número conectado: nada é lido nem pedido.
         numero.responder = () => undefined;

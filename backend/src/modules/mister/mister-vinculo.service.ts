@@ -9,7 +9,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { MisterNumeroService, NumeroDoMister, numeroDisponivel, numeroEmUso } from './mister-numero.service';
 
 /** O número que a pessoa vê para salvar: o da forma em uso, só com ela conectada (Q1). */
-const numeroParaMostrar = (n: NumeroDoMister) => (n.provedor === 'evolution' || n.situacao !== 'sem' ? numeroEmUso(n) : null);
+export const numeroParaMostrar = (n: NumeroDoMister) => (n.provedor === 'evolution' || n.situacao !== 'sem' ? numeroEmUso(n) : null);
 import { CODIGO_VALE_MIN, NIVEIS_DO_MISTER, linkDoCodigo, mensagemDoCodigo, novoCodigo } from './mister.regras';
 import { MOTIVO_NA_TELA, desligarVinculo, ehMotivoDoDesligamento } from './mister-desligar';
 

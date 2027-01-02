@@ -7,7 +7,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PREFIXO_NAO_RECONHECO, lerNaoReconheco } from './mister-avisos.regras';
-import { DIAS_SEM_CONVERSA, MOTIVO_NA_TELA, desligarVinculo, ehMotivoDoDesligamento } from './mister-desligar';
+import { DIAS_SEM_CONVERSA, MOTIVO_NA_TELA, desligarVinculo, ehMotivoDoDesligamento, semAbrirOApp } from './mister-desligar';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
 
@@ -93,6 +93,7 @@ export class MisterVinculoSegurancaService implements OnModuleInit {
           from mister_vinculo g
          where g.ligado_em is not null and g.telefone is not null
            and greatest(g.ligado_em, coalesce(g.ultima_entrada_em, g.ligado_em)) < clock_timestamp() - make_interval(days => ${DIAS_SEM_CONVERSA}::int)
+           ${await semAbrirOApp(this.db, sql`g`, DIAS_SEM_CONVERSA)}
            ${so}
          limit ${VENCIDOS_POR_VOLTA}`),
     );

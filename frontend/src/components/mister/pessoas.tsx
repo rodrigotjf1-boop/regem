@@ -14,7 +14,9 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Input } from '@/components/ui/input';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
+import { CelularesDaPessoa, DesligarOCelular, FalhaDosCelulares, useCelularesDoMister } from './celulares';
 import { CartaoDoPinDeAprovacao } from './pin-de-aprovacao';
+import type { CelularDaPessoa } from '@/lib/app-do-mister';
 
 // MISTER › PESSOAS (protótipo `mockups/regem-mister.html`, aprovado em 13/11/2026; rotas da mig 417).
 // Quem fala com o Mister: presidente e gerentes. Cada um liga o PRÓPRIO WhatsApp, pelo celular dele — o código sai aqui
@@ -68,6 +70,9 @@ export function PessoasDoMister() {
   const [desligando, setDesligando] = useState<Pessoa | null>(null);
   const [perdeu, setPerdeu] = useState<Pessoa | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  // O aplicativo do Mister (App F1, mig 674): os celulares só aparecem na empresa que o tem, e a falha desta leitura não derruba a lista.
+  const { celulares, erro: erroDosCelulares, ler: lerCelulares } = useCelularesDoMister();
+  const [celular, setCelular] = useState<CelularDaPessoa | null>(null);
   const router = useRouter();
 
   const ler = useCallback(async () => {
@@ -90,6 +95,7 @@ export function PessoasDoMister() {
       await api.del(`/mister/pessoas/${p.colaboradorId}`);
       toast.success('WhatsApp desligado.');
       setDesligando(null);
+      void lerCelulares(); // os celulares com o aplicativo caem junto com o WhatsApp
       await ler();
     } catch (e) {
       toast.error(mensagem(e, 'Não deu para desligar agora.'));
@@ -127,6 +133,7 @@ export function PessoasDoMister() {
         return;
       }
       toast.success(`Pronto: as sessões de ${p.nome} foram encerradas em todos os aparelhos e o WhatsApp saiu do Mister.`);
+      void lerCelulares();
       await ler();
     } catch (e) {
       toast.error(mensagem(e, 'Não deu para encerrar agora. Tente de novo.'));
@@ -136,11 +143,13 @@ export function PessoasDoMister() {
   }
 
   const eu = lista?.pessoas.find((p) => p.voce) ?? null;
+  const comOAplicativo = celulares?.ativo === true;
   const colunas: Column<Pessoa>[] = [
     {
       key: 'nome',
       header: 'Pessoa',
       hideOnCard: true,
+      className: 'w-[30%]',
       render: (p) => (
         <div className="min-w-0">
           <p className="break-words font-semibold">
@@ -154,8 +163,10 @@ export function PessoasDoMister() {
     {
       key: 'whatsapp',
       header: 'WhatsApp',
-      render: (p) =>
-        !p.ligado ? (
+      align: comOAplicativo ? 'left' : undefined,
+      render: (p) => (
+        <>
+        {!p.ligado ? (
           <div>
             {/* Versão 6, M6a (mig 468): quem foi desligado mostra quando e por quê (60 dias sem conversa, o presidente, a DMS…). */}
             {p.desligado ? (
@@ -192,10 +203,27 @@ export function PessoasDoMister() {
               </div>
             )}
           </div>
-        ),
+        )}
+        {comOAplicativo && p.ligado && <CelularesDaPessoa lista={celulares.celulares.filter((c) => c.colaboradorId === p.colaboradorId)} aoDesligar={setCelular} />}
+        </>
+      ),
     },
-    { key: 'pode', header: 'O que pode', render: (p) => p.pode.map((x) => PODE[x]).join(' · ') },
+    {
+      key: 'pode',
+      header: 'O que pode',
+      // Na coluna apertada, um por linha; nunca a palavra no meio.
+      render: (p) => (
+        <span className="inline-flex flex-wrap gap-x-1">
+          {p.pode.map((x, i) => (
+            <span key={x} className="whitespace-nowrap">
+              {PODE[x] + (i < p.pode.length - 1 ? ' ·' : '')}
+            </span>
+          ))}
+        </span>
+      ),
+    },
   ];
+  const donoDoCelular = celular && lista?.pessoas.find((p) => p.colaboradorId === celular.colaboradorId);
 
   return (
     <div className="space-y-4">
@@ -234,6 +262,7 @@ export function PessoasDoMister() {
               </p>
             )}
 
+            {erroDosCelulares && <FalhaDosCelulares erro={erroDosCelulares} aoTentar={() => void lerCelulares()} />}
             {lista.pessoas.length === 0 ? (
               <EmptyState className="mt-4" icon="👥" title="Nenhum gerente ou presidente com acesso nesta empresa." />
             ) : (
@@ -331,6 +360,20 @@ export function PessoasDoMister() {
         />
       )}
 
+      {celular && (
+        <DesligarOCelular
+          key={celular.id}
+          celular={celular}
+          dona={donoDoCelular?.nome ?? 'outra pessoa'}
+          voce={!!donoDoCelular?.voce}
+          aoFechar={() => setCelular(null)}
+          aoDesligar={() => {
+            setCelular(null);
+            void lerCelulares();
+          }}
+        />
+      )}
+
       {desligando && (
         <Dialogo
           titulo={desligando.voce ? 'Desligar o meu WhatsApp' : `Desligar o WhatsApp de ${desligando.nome}`}
@@ -352,6 +395,7 @@ export function PessoasDoMister() {
             {desligando.voce
               ? 'O Mister deixa de reconhecer o seu WhatsApp na hora. Para voltar, ligue de novo pelo seu celular.'
               : 'O Mister deixa de reconhecer o WhatsApp desta pessoa na hora. Para voltar, a própria pessoa liga de novo, pelo celular dela.'}
+            {celulares?.ativo && ' O aplicativo do Mister sai junto.'}
           </p>
         </Dialogo>
       )}

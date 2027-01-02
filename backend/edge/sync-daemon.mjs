@@ -4347,6 +4347,13 @@ const SO_NUVEM = new Set([
   'mister_sinal',
   'mister_tela',
   'mister_decisao',
+  // O aplicativo do Mister (mig 674, @cloud-only): a liberação por empresa, o código da entrada, os celulares e os ajustes de cada
+  // pessoa e a resposta denunciada. Ele só fala com a nuvem — a loja não tem estas tabelas.
+  'app_mister_empresa',
+  'app_mister_codigo',
+  'app_mister_aparelho',
+  'app_mister_pessoa',
+  'app_mister_denuncia',
   // O que o Mister aprendeu de cada pessoa (mig 657, @cloud-only): só ela lê, e quem responde é a nuvem.
   'mister_perfil',
   'mister_perfil_linha',

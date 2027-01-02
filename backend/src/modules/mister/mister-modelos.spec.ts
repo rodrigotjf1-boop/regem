@@ -21,9 +21,10 @@ import {
 const ID = '0b9f6c2e-3a1d-4c5e-9f00-12ab34cd56ef';
 
 describe('Mister — os modelos de mensagem da Meta', () => {
-  it('os três modelos: utilidade, dois parâmetros, sem começar nem terminar em parâmetro, botão curto', () => {
-    expect(MODELOS_DO_MISTER.map((m) => m.nome)).toEqual(['mister_aviso', 'mister_resumo_pronto', 'mister_aviso_obrigatorio']);
-    for (const m of MODELOS_DO_MISTER) {
+  it('os três de aviso: utilidade, dois parâmetros, sem começar nem terminar em parâmetro, botão curto', () => {
+    expect(MODELOS_DO_MISTER.map((m) => m.nome)).toEqual(['mister_aviso', 'mister_resumo_pronto', 'mister_aviso_obrigatorio', 'mister_codigo_do_app']);
+    // O do código do aplicativo tem o texto da Meta e outro formato (conferido em `app/app-mister.regras.spec.ts`).
+    for (const m of MODELOS_DO_MISTER.filter((x) => !x.codigo)) {
       // A Meta recusa corpo que começa ou termina com parâmetro, e parâmetros lado a lado.
       expect(m.corpo.match(/\{\{\d\}\}/g)).toEqual(['{{1}}', '{{2}}']);
       expect(m.corpo.startsWith('{{')).toBe(false);

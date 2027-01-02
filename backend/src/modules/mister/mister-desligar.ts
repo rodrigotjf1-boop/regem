@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { DrizzleDB } from '../../db/drizzle.module';
 import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { DIAS_SEM_CONVERSA } from './mister.regras';
@@ -41,6 +41,18 @@ export interface Desligado {
 }
 
 /**
+ * A pessoa `g` abriu o aplicativo do Mister nos últimos 60 dias? Conta como conversa: o WhatsApp dela não vence. Sem a tabela (mig 674),
+ * ninguém abriu. Devolve o pedaço do `where` que poupa quem abriu.
+ */
+export async function semAbrirOApp(db: DrizzleDB, g: SQL, dias: number): Promise<SQL> {
+  const [t] = linhas(await db.execute(sql`select to_regclass('app_mister_aparelho') is not null as tem`));
+  return t?.tem
+    ? sql`and not exists (select 1 from app_mister_aparelho a where a.tenant_id = ${g}.tenant_id and a.colaborador_id = ${g}.colaborador_id and a.telefone = ${g}.telefone
+                            and a.desligado_em is null and a.criado_em >= ${g}.ligado_em and a.usado_em > clock_timestamp() - make_interval(days => ${dias}::int))`
+    : sql``;
+}
+
+/**
  * Desliga o WhatsApp de uma pessoa nesta empresa: o telefone sai, o código para de valer, a pausa dos avisos some, a
  * memória dela é apagada e o motivo fica na pessoa e no telefone. A gravação é condicional (só quem tinha telefone ou
  * código): chamar de novo não faz nada e devolve null. `soSeLigadoEm` (o "Não reconheço"): só desliga se o telefone ainda
@@ -55,7 +67,8 @@ export async function desligarVinculo(
   // entrou no meio salva o vínculo. A condição mora AQUI, na linha travada (o Postgres a reavalia na versão mais nova).
   const parado =
     p.soSeParadoHaDias != null
-      ? sql`and ligado_em is not null and greatest(ligado_em, coalesce(ultima_entrada_em, ligado_em)) < clock_timestamp() - make_interval(days => ${p.soSeParadoHaDias}::int)`
+      ? sql`and ligado_em is not null and greatest(ligado_em, coalesce(ultima_entrada_em, ligado_em)) < clock_timestamp() - make_interval(days => ${p.soSeParadoHaDias}::int)
+            ${await semAbrirOApp(db, sql`mister_vinculo`, p.soSeParadoHaDias)}`
       : sql``;
   const [d] = linhas(
     await db.execute(sql`

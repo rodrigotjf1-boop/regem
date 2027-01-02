@@ -19,6 +19,8 @@ export const IDIOMA_DOS_MODELOS = 'pt_BR';
 
 export interface ModeloDoMister {
   nome: string;
+  /** O modelo de CÓDIGO (categoria de autenticação): o texto é da própria Meta, e o botão copia o código. */
+  codigo?: { valeMinutos: number };
   /** Para que serve, como o console mostra. */
   finalidade: string;
   /** O corpo, com {{1}} e {{2}}. */
@@ -58,10 +60,36 @@ export const MODELO_DO_OBRIGATORIO: ModeloDoMister = {
   botao: 'Ver o que fazer',
 };
 
-export const MODELOS_DO_MISTER: readonly ModeloDoMister[] = [MODELO_DO_AVISO, MODELO_DO_RESUMO, MODELO_DO_OBRIGATORIO];
+/**
+ * O código para entrar no aplicativo do Mister, quando a pessoa não escreve a ele há mais de 24 horas. A Meta só deixa mandar código no
+ * modelo de autenticação, e o texto é o dela. Sem ele aprovado, o código sai quando a pessoa escrever ao Mister.
+ */
+export const MODELO_DO_CODIGO: ModeloDoMister = {
+  nome: 'mister_codigo_do_app',
+  codigo: { valeMinutos: 10 },
+  finalidade: 'Código do aplicativo fora das 24 horas',
+  corpo: '{{1}} é o seu código de verificação. Para sua segurança, não o compartilhe.',
+  exemplo: ['482917', ''],
+  botao: 'Copiar código',
+};
+
+export const MODELOS_DO_MISTER: readonly ModeloDoMister[] = [MODELO_DO_AVISO, MODELO_DO_RESUMO, MODELO_DO_OBRIGATORIO, MODELO_DO_CODIGO];
 
 /** O corpo do pedido de aprovação (`POST /{waba}/message_templates`), no formato da documentação da Meta. */
 export function pedidoDeAprovacao(m: ModeloDoMister) {
+  // O de código, no formato de "Copy code button authentication templates": sem texto nosso, e a validade não passa da do código.
+  if (m.codigo)
+    return {
+      name: m.nome,
+      language: IDIOMA_DOS_MODELOS,
+      category: 'AUTHENTICATION',
+      message_send_ttl_seconds: m.codigo.valeMinutos * 60,
+      components: [
+        { type: 'BODY', add_security_recommendation: true },
+        { type: 'FOOTER', code_expiration_minutes: m.codigo.valeMinutos },
+        { type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: m.botao }] },
+      ],
+    };
   return {
     name: m.nome,
     language: IDIOMA_DOS_MODELOS,
@@ -152,6 +180,22 @@ export function mensagemDoModelo(m: ModeloDoMister, para: string, parametros: [s
         { type: 'body', parameters: parametros.map((t) => ({ type: 'text', text: parametro(t) })) },
         { type: 'button', sub_type: 'quick_reply', index: '0', parameters: [{ type: 'payload', payload: codigoDoBotao(toque) }] },
       ],
+    },
+  };
+}
+
+/** A mensagem do modelo de código: a Meta exige o mesmo código no corpo e no botão. */
+export function mensagemDoCodigoPeloModelo(m: ModeloDoMister, para: string, codigo: string) {
+  const parameters = [{ type: 'text', text: codigo }];
+  return {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: para,
+    type: 'template',
+    template: {
+      name: m.nome,
+      language: { code: IDIOMA_DOS_MODELOS },
+      components: [{ type: 'body', parameters }, { type: 'button', sub_type: 'url', index: '0', parameters }],
     },
   };
 }

@@ -1,0 +1,42 @@
+# Flutter e Dart
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+.widget_preview/
+migrate_working_dir/
+**/doc/api/
+build/
+/coverage/
+app.*.symbols
+app.*.map.json
+
+# Editores
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# Android: o que é desta máquina e o que NUNCA vai ao git (a chave de envio à Google Play e as senhas dela)
+local.properties
+key.properties
+*.jks
+*.keystore
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# As imagens geradas: as capturas de tela e o ícone da Play
+/capturas/saida/
+/arte/saida/
+/arte/perfil-chrome/
+/arte/tmp-*

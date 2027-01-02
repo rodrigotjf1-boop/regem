@@ -140,6 +140,7 @@ import { IntegracaoApiModule } from './modules/integracao-api/integracao-api.mod
 import { AutorizacaoLojaModule } from './modules/integracao-api/autorizacao-loja.module';
 import { LicencaModule } from './modules/licenca/licenca.module';
 import { VigiaModule } from './modules/vigia/vigia.module';
+import { AppMisterModule } from './modules/mister/app/app-mister.module';
 import { MisterAgenteModule } from './modules/mister/mister-agente.module';
 import { AvisosNaTelaModule } from './modules/mister/avisos-na-tela.module';
 import { TempoAgoraModule } from './modules/tempo-estimado/tempo-agora.module';
@@ -304,6 +305,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       VigiaModule,
       // O agente de IA do Mister (mig 418): responde às perguntas que chegam pelo número da distribuição. Só na nuvem.
       MisterAgenteModule,
+      // O aplicativo do Mister (App F1, mig 674): a entrada pelo WhatsApp, os celulares de cada pessoa e a tela inicial — tabelas só da nuvem;
+      // nasce desligado (`APP_DO_MISTER=1` e a liberação de cada empresa no console).
+      AppMisterModule,
       // O atendente virtual dentro do Regem (mig 519, `docs/plano-atendente-no-regem.md`): sai do n8n, liga por empresa em
       // `ATENDENTE_NO_REGEM` (vazia = tudo no n8n, como antes). Só na nuvem.
       AtendenteModule,

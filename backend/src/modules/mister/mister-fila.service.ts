@@ -53,6 +53,8 @@ export interface PerguntaNaFila {
   cita?: string | null;
   /** AG2 (mig 595): por onde a pessoa perguntou — é por onde a resposta volta. */
   origem?: PorOnde;
+  /** A pergunta veio do aplicativo do Mister (a origem é a tela; a chave diz que é o celular). */
+  doApp?: boolean;
   /** A loja da pessoa na hora da pergunta. */
   unidadeId?: string | null;
 }
@@ -73,7 +75,8 @@ export interface Trilha {
 }
 
 const COLUNAS = sql`q.id, q.tenant_id as "tenantId", q.colaborador_id as "colaboradorId", q.nivel, q.telefone, q.wamid, q.pergunta, q.tentativas,
-                    extract(epoch from (now() - q.criado_em))::int as "esperaS", q.pega_em::text as "pegaEm", q.cita, q.origem, q.unidade_id::text as "unidadeId"`;
+                    extract(epoch from (now() - q.criado_em))::int as "esperaS", q.pega_em::text as "pegaEm", q.cita, q.origem, q.unidade_id::text as "unidadeId",
+                    (q.origem = 'tela' and q.chave like 'app:%') as "doApp"`;
 /**
  * Rodada 7, MIS-H-03 (ERR-660): quantas perguntas uma pessoa pode ter esperando (na fila ou sendo respondidas) — a rajada
  * passava inteira para a fila e para uma pega só (um `concluir` com dezenas de milhares de ids estourava o banco).
@@ -107,7 +110,11 @@ export class MisterFilaService {
   }
 
   /** Põe a pergunta na fila. Devolve `false` quando a mesma mensagem já tinha entrado. */
-  async enfileirar(dono: DonoDaPergunta, texto: string, chave: string | null, wamid: string | null, cita: string | null = null, origem: PorOnde = 'whatsapp'): Promise<boolean> {
+  async enfileirar(
+    dono: DonoDaPergunta, texto: string, chave: string | null, wamid: string | null, cita: string | null = null, origem: PorOnde = 'whatsapp',
+    // A loja aberta no aplicativo do Mister (mig 674): a coluna só entra na gravação quando a pergunta vem dele.
+    lojaDoApp: string | null = null,
+  ): Promise<boolean> {
     // ERR-1853: o PIN ou a senha que a pessoa escreveu sai AQUI, antes de gravar: não fica no banco, não vai à IA (nem como
     // memória das próximas perguntas) e não volta na resposta. Antes do corte, para o corte não deixar meio número.
     const semSegredo = esconderSegredoDito(texto);
@@ -125,9 +132,9 @@ export class MisterFilaService {
     // MIS-H-03: o teto de pendências da pessoa conferido na MESMA instrução que insere (V98).
     const novas = linhas(
       await this.db.execute(sql`
-        insert into mister_pergunta (tenant_id, colaborador_id, unidade_id, nivel, telefone, chave, wamid, pergunta, cita, origem)
+        insert into mister_pergunta (tenant_id, colaborador_id, unidade_id, nivel, telefone, chave, wamid, pergunta, cita, origem${lojaDoApp ? sql`, loja_do_app` : sql``})
         select ${dono.tenantId}::uuid, ${dono.colaboradorId}::uuid, ${dono.unidadeId}::uuid, ${dono.nivel}, ${dono.telefone},
-               ${chave || randomUUID()}, ${wamid}, ${gravada}, ${citada}, ${origem}
+               ${chave || randomUUID()}, ${wamid}, ${gravada}, ${citada}, ${origem}${lojaDoApp ? sql`, ${lojaDoApp}` : sql``}
          where (select count(*) from mister_pergunta p
                  where p.tenant_id = ${dono.tenantId}::uuid and p.colaborador_id = ${dono.colaboradorId}::uuid
                    and p.situacao in ('na_fila', 'respondendo')) < ${PENDENTES_POR_PESSOA}
@@ -136,6 +143,12 @@ export class MisterFilaService {
     );
     if (novas.length) this.acordar();
     return novas.length > 0;
+  }
+
+  /** A loja aberta no aplicativo quando esta pergunta saiu: o id, 'todas', ou null. Sem conseguir ler, a pergunta segue sem ela. */
+  async lojaDoApp(id: string): Promise<string | null> {
+    const r = await this.db.execute(sql`select loja_do_app as loja from mister_pergunta where id = ${id}::uuid`).catch(() => null);
+    return linhas(r)[0]?.loja ?? null;
   }
 
   /** Esta tentativa já entrou? (A tela manda de novo quando a resposta da rede se perde — V149.) */

@@ -1,0 +1,33 @@
+name: regem_mister
+description: "Mister, a IA do Regem, no celular de quem comanda a loja."
+publish_to: 'none'
+# A versão também vai em cada chamada (lib/versao.dart); o test/textos_test.dart confere que as duas são a mesma.
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.6.0
+  flutter_secure_storage: ^11.2.0
+  url_launcher: ^6.3.2
+  material_ui: 1.14.0
+  # Já vem junto do material_ui; citado aqui só para dar os textos dele em português (lib/portugues.dart).
+  cupertino_ui: 1.1.8
+  # A digital ou o rosto que abre o app.
+  local_auth: 3.0.4
+  # Os textos da janela da digital em português (é a parte Android do local_auth).
+  local_auth_android: 2.4.0
+  # O PDF que o Mister manda: guardado na pasta temporária do app e aberto no leitor do celular.
+  path_provider: 2.1.7
+  open_filex: 5.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
