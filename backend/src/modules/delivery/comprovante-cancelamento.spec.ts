@@ -204,7 +204,8 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
 
   // Pedido do dono (22/12/2026): "via que cancela no pdv delivery ... saia no pdv atendimento 1" — o documento "Caixa do
   // delivery" de Onde cada documento sai. Escolhido, vence o PC que cancelou e o perfil; o cancelamento do balcão não muda.
-  it('com o "Caixa do delivery" escolhido, o comprovante sai SÓ nele, com as vias dele; o do balcão segue o perfil', async () => {
+  // Desde 02/01/2027 isso vale só para a loja que NÃO escolheu onde sai a via do delivery (o caso logo abaixo).
+  it('só com o "Caixa do delivery" escolhido, o comprovante sai nele, com as vias dele; o do balcão segue o perfil', async () => {
     const l = await loja(({ caixaDelivery }: any) => ({ cancelamento: { impressoras: [caixaDelivery] } }));
     await q(`update delivery_config set impressao_regras = $2::jsonb where tenant_id = $1`, [
       l.t,
@@ -241,6 +242,72 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
     await q(`delete from impressao_job where tenant_id = $1`, [l.t]);
     await delivery.cancelar(l.t, l.atendente, 'execucao', await aceito(l), 'x', SENHA.gerente, true, l.pdv);
     expect(await vias()).toEqual([{ eq: l.caixaBalcao, vias: 2 }]);
+  });
+
+  const regras = (l: Loja, r: object) => q(`update delivery_config set impressao_regras = $2::jsonb where tenant_id = $1`, [l.t, JSON.stringify(r)]);
+  const limpar = (l: Loja) => q(`delete from impressao_job where tenant_id = $1`, [l.t]);
+  const ondeSaiu = (l: Loja) => q(`select equipamento_id as eq, vias from impressao_job where tenant_id = $1 and via = 'caixa' order by criado_em, id`, [l.t]);
+
+  // Pedido do dono (02/01/2027): "muitos cancelamentos no delivery nao saiu comprovante na impressora". O papel ia para a lista do
+  // "Caixa do delivery", que a loja pôs no balcão por causa do fechamento, e quem cancelava no delivery não o via.
+  it('02/01/2027: o comprovante da entrega sai onde sai a via do delivery, uma via; com a lista dele, nela', async () => {
+    const l = await loja();
+    const delivery2vias = { impressoras: [{ id: l.caixaDelivery, vias: 2 }] };
+    const caixa = { impressoras: [{ id: l.caixaBalcao, vias: 1 }] };
+    await regras(l, { delivery: delivery2vias, caixa_delivery: caixa });
+    await delivery.cancelar(l.t, l.atendente, 'execucao', await aceito(l), 'x', SENHA.gerente, true, l.pdv);
+    expect(await ondeSaiu(l)).toEqual([{ eq: l.caixaDelivery, vias: 1 }]);
+
+    await limpar(l);
+    await regras(l, { delivery: delivery2vias, caixa_delivery: caixa, cancelamento_delivery: { mesmasDoDelivery: false, impressoras: [{ id: l.caixaBalcao, vias: 2 }] } });
+    await delivery.cancelar(l.t, l.atendente, 'execucao', await aceito(l), 'x', SENHA.gerente, true, l.pdv);
+    expect(await ondeSaiu(l)).toEqual([{ eq: l.caixaBalcao, vias: 2 }]);
+  });
+
+  // O cancelamento sem o painel: quem cancelou não estava na loja, e antes nenhum papel saía.
+  it('02/01/2027: cancelado pelo canal ou pelo cliente também imprime, uma vez só; o que nunca virou venda, não', async () => {
+    const l = await loja();
+    await regras(l, { delivery: { impressoras: [{ id: l.caixaDelivery, vias: 1 }] } });
+    const externo = async (id: string) => (await q(`select external_id as e from pedido_externo where id = $1`, [id]))[0].e as string;
+
+    // O canal cancelou (e repetiu o aviso).
+    const doCanal = await aceito(l);
+    await limpar(l); // as vias do aceite
+    expect(await delivery.refletirStatusExterno(l.t, 'ifood', await externo(doCanal), 'cancelado')).toBe('aplicado');
+    expect(await delivery.refletirStatusExterno(l.t, 'ifood', await externo(doCanal), 'cancelado')).toBe('ignorado');
+    const papeis = await comprovantes(l);
+    expect(papeis.map((p) => p.eq)).toEqual([l.caixaDelivery]);
+    expect(papeis[0].linhas).toEqual(expect.arrayContaining(['@CBD CANCELAMENTO', `@CB iFood ${display}`, '@B Motivo: Cancelado pelo iFood']));
+    expect(papeis[0].linhas.join('\n')).not.toMatch(/Autorizado por|Atendente|Insumos/); // ninguém da loja cancelou
+
+    // O cliente cancelou pelo WhatsApp (a retirada também: não há PC que pediu).
+    await limpar(l);
+    const doCliente = await aceito(l, 'retirada', 'cardapio');
+    await limpar(l);
+    expect((await delivery.cancelarSistema(l.t, doCliente, 'Cancelado pelo cliente no WhatsApp')).ok).toBe(true);
+    expect((await delivery.cancelarSistema(l.t, doCliente, 'Cancelado pelo cliente no WhatsApp')).ok).toBe(false);
+    const doWhats = await comprovantes(l);
+    expect(doWhats.map((p) => p.eq)).toEqual([l.caixaDelivery]);
+    expect(doWhats[0].linhas).toEqual(expect.arrayContaining(['@B Motivo: Cancelado pelo cliente no WhatsApp']));
+
+    // O servidor da loja desfez a venda do pedido que desceu cancelado.
+    await limpar(l);
+    const queDesceu = await aceito(l);
+    await limpar(l);
+    await q(`update pedido_externo set status = 'cancelado', cancelado_em = now(), motivo_cancelamento = 'Cancelado pelo ifood' where id = $1`, [queDesceu]);
+    const [ped] = await q(`select id, comanda_id as "comandaId", canal, motivo_cancelamento as "motivoCancelamento" from pedido_externo where id = $1`, [queDesceu]);
+    expect(await delivery.desfazerCanceladoQueDesceu(l.t, ped)).toBe('desfeita');
+    expect(await delivery.desfazerCanceladoQueDesceu(l.t, ped)).toBe('sem_venda');
+    expect((await comprovantes(l)).map((p) => p.linhas.find((s) => s.startsWith('@B Motivo')))).toEqual(['@B Motivo: Cancelado pelo iFood']);
+
+    // O Pix que venceu: o pedido nunca foi aceito, e nada tinha saído dele.
+    await limpar(l);
+    const [novo] = await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, status, tipo, itens, total) values ($1,$2,'cardapio',$3,'novo','entrega','[]'::jsonb,20) returning id`,
+      [l.t, l.u, randomUUID()],
+    );
+    expect((await delivery.cancelarSistema(l.t, novo.id, 'O Pix não foi pago no prazo')).ok).toBe(true);
+    expect(await comprovantes(l)).toEqual([]);
   });
 
   it('reabrir pedido: quem liberou fica na auditoria', async () => {
@@ -296,9 +363,10 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
     expect((await q(`select status from comanda where id = $1`, [venda]))[0].status).toBe('fechada');
 
     // A tela do cupom já sabe: mostra o caminho do painel no lugar do "Cancelar venda".
-    expect((await vendas.getCupom(l.t, venda)).pedidoDelivery).toEqual({ id, rotulo: `#${display} (iFood)`, canal: 'ifood', status: 'confirmado' });
+    expect((await vendas.getCupom(l.t, venda)).pedidoDelivery).toEqual({ id, rotulo: `#${display} (iFood)`, canal: 'ifood', status: 'confirmado', tipo: 'entrega' });
+    // A busca do balcão não traz a venda da entrega: aponta Delivery › Cupons (02/01/2027).
     const [{ senha }] = await q(`select senha from comanda where id = $1`, [venda]);
-    expect((await vendas.buscarCupomPorSenha(l.t, senha)).pedidoDelivery).toMatchObject({ id });
+    await expect(vendas.buscarCupomPorSenha(l.t, l.u, senha)).rejects.toThrow('Delivery › Cupons');
 
     // E o servidor recusa — mesmo com o gestor —, sem mexer em nada.
     const lancamentos = async () => (await q(`select count(*)::int n from lancamento_caixa where comanda_id = $1`, [venda]))[0].n;
@@ -314,7 +382,13 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
     // Pedido concluído: o painel não cancela; a venda dele segue cancelável aqui (devolução depois da entrega).
     await q(`update pedido_externo set status = 'concluido', concluido_em = now() where id = $1`, [id]);
     expect((await vendas.getCupom(l.t, venda)).pedidoDelivery).toBeNull();
+    // O papel dela leva o canal e sai onde sai o cancelamento do delivery, e não no PC que pediu (02/01/2027).
+    await limpar(l);
+    await regras(l, { delivery: { impressoras: [{ id: l.caixaBalcao, vias: 1 }] } });
     expect((await vendas.cancelar(l.t, l.gerente, 'gerente', venda, { motivo: 'Devolução' }, l.pdv)).ok).toBe(true);
+    const [daVenda] = await comprovantes(l);
+    expect(daVenda.eq).toBe(l.caixaBalcao);
+    expect(daVenda.linhas).toEqual(expect.arrayContaining([`@CB iFood ${display}`, '@B Motivo: Devolução']));
 
     // Pedido do TOTEM em andamento: cancela por aqui (é aqui que sai o aviso de estorno ao GoGeM).
     const doTotem = await um(`insert into comanda (tenant_id, unidade_id, status, senha, senha_prefixo, total, forma) values ($1,$2,'fechada',8,'T',15,'pix') returning id`, [l.t, l.u]);

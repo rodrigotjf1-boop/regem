@@ -44,13 +44,14 @@ export function bebidaNoCardapio(escolha: EscolhaDaBebida | null, agora: Date, f
  */
 export type EhBebidaAlcoolica = 'sim' | 'nao' | 'falta';
 
-const normal = (t: unknown): string =>
+export const semAcentoMinusculo = (t: unknown): string =>
   String(t ?? '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
+const normal = semAcentoMinusculo;
 
 /** O nome, a categoria ou o código fiscal da bebida. É a PERGUNTA, e nunca a marca. */
 const BEBIDA =
@@ -60,7 +61,7 @@ const GRUPO_DE_BEBIDA = /\b(?:cervejas?|chopp?s?|chopes?|vinhos?|drinks?|drinque
 /** Diz que não tem, no próprio nome. */
 const DIZ_QUE_NAO_TEM = /\b(?:sem|zero|livre de|0) alcool\b|\balcool zero\b|\b0[,.]0+(?!\d)|\bnao alcoolic[oa]s?\b|\bsem alcoolicas?\b/;
 /** O que é de comer. A primeira palavra é a que manda: "frango na cerveja" é frango, "balde de cerveja com batata" é cerveja. */
-const COMIDA =
+export const COMIDA =
   /\b(?:hambur(?:guer|gueres|gers?)|burg(?:er|ers|uer|uers)|smash|lanches?|sanduiches?|x[- ]?(?:tudo|bacon|burger|burguer|salada|egg|frango)|hot ?dogs?|frangos?|carnes?|costel(?:a|as|inha|inhas)|picanhas?|files?|bifes?|steaks?|asinhas?|wings|nuggets|pernil|lombo|cordeiro|porcos?|linguicas?|salsichas?|peixes?|camar(?:ao|oes)|salmao|polvo|moquecas?|ensopados?|cozidos?|estrogonofes?|strogonoffs?|risotos?|massas?|macarrao|espaguete|penne|nhoque|lasanhas?|pizzas?|calzones?|esfih?as?|pasteis|pastel|coxinhas?|espetinhos?|porcao|porcoes|batatas?(?: fritas?)?|paes|pao|queijos?|fondues?|saladas?|sopas?|caldos?|molhos?|caldas?|recheios?|geleias?|vinagres?|temperos?|marinadas?|bolos?|tortas?|pudins?|pudim|mousses?|brownies?|brigadeiros?|bombo(?:m|ns)|trufas?|chocolates?|sorvetes?|sundaes?|picoles?|gelatos?|petit gateau|sobremesas?|pratos?|marmitas?|copos?|tacas? de vidro|abridor(?:es)?)\b/;
 /** Entre a comida e a bebida: "com", "e", "+" e o nome que começa por "combo" podem dizer as duas coisas, e aí alguém responde. O resto é ingrediente. */
 const PODE_VIR_JUNTO = /[+&,]|\b(?:com|e|mais|combo|kit|promo(?:cao)?)\b/;

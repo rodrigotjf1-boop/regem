@@ -128,7 +128,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     // os pedidos de outros testes (de outras empresas) também podem entrar: a conferência é sempre pelo pedido
   });
   afterAll(async () => {
-    for (const t of ['pedido_estorno', 'atendimento_chamado', 'pedido_externo', 'integracao', 'cardapio_config', 'unidade'])
+    for (const t of ['pedido_estorno', 'atendimento_chamado', 'pedido_externo', 'comanda', 'integracao', 'cardapio_config', 'unidade'])
       await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from empresa where id = $1`, [T]).catch(() => {});
     await pool.end();
@@ -168,6 +168,28 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     expect(meus).toEqual([['mercadopago', mp.pagamento], ['pagseguro', pb.pagamento], ['rede', rede.pagamento]].sort());
     for (const p of [mp, pb, rede]) expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', estorno_id: `est-${p.pagamento}`, tentativas: 1, valor: '34.00' });
     for (const p of [naoCancelado, naoPago, naEntrega, encomenda, outroMeio]) expect(await estorno(p.id)).toBeUndefined();
+  });
+
+  it('a VENDA cancelada de um pedido já concluído devolve o Pix (02/01/2027); a que vale e a de mais de 90 dias, não', async () => {
+    const comVenda = async (situacao: string, o: Parameters<typeof pedido>[0] = {}) => {
+      const p = await pedido({ status: 'concluido', ...o });
+      const [c] = await q(
+        `insert into comanda (tenant_id, unidade_id, status, total, cancelada_em) values ($1, $2, $3, 34, case when $3 = 'cancelada' then now() end) returning id`,
+        [T, loja, situacao],
+      );
+      await q(`update pedido_externo set comanda_id = $2 where id = $1`, [p.id, c.id]);
+      return p;
+    };
+    const devolvida = await comVenda('cancelada');
+    const vale = await comVenda('fechada');
+    const semVenda = await pedido({ status: 'concluido' });
+    const naPorta = await comVenda('cancelada', { statusPagamento: 'na_entrega', provedor: null, pagamento: null });
+    const antiga = await comVenda('cancelada', { diasAtras: 95 });
+    await svc.volta(T);
+    await svc.volta(T);
+    expect(await estorno(devolvida.id)).toMatchObject({ situacao: 'feito', valor: '34.00', tentativas: 1 });
+    expect(chamadas.filter((c) => c.pagamento === devolvida.pagamento)).toHaveLength(1);
+    for (const p of [vale, semVenda, naPorta, antiga]) expect(await estorno(p.id)).toBeUndefined();
   });
 
   it('FIN-R2-19: o cancelamento que chega à nuvem DEPOIS de 30 dias (a loja ficou sem internet) entra na fila — dentro do prazo do Pix, estorna; fora, vira caso', async () => {

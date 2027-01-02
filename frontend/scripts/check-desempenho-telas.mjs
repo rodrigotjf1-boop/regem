@@ -21,11 +21,12 @@ import ts from 'typescript';
 const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const tmp = mkdtempSync(join(tmpdir(), 'check-desempenho-telas-'));
 const OPCOES = { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } };
-for (const nome of ['leitura-com-aba-visivel', 'senha', 'hoje-na-loja', 'pausa-do-pagamento', 'kds-fila', 'secoes-do-cardapio']) {
+for (const nome of ['leitura-com-aba-visivel', 'senha', 'hoje-na-loja', 'pausa-do-pagamento', 'escolha-no-item', 'kds-fila', 'secoes-do-cardapio']) {
   const js = ts
     .transpileModule(readFileSync(join(src, 'lib', `${nome}.ts`), 'utf8'), OPCOES)
     .outputText.replace("'./senha'", "'./senha.mjs'")
     .replace("'./hoje-na-loja'", "'./hoje-na-loja.mjs'")
+    .replace("'./escolha-no-item'", "'./escolha-no-item.mjs'")
     .replace("'./pausa-do-pagamento'", "'./pausa-do-pagamento.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }

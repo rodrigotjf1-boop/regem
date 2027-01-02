@@ -54,12 +54,12 @@ descrever('KDS — achados restantes da auditoria (Postgres)', () => {
     if (poolUtc) await poolUtc.end();
   });
 
-  it('O13: o número recomeça no dia de Brasília, também com a sessão do banco em UTC', async () => {
-    // Um cartão de "ontem às 23h" no relógio da operação (= hoje 02h em UTC) com o número 50.
+  it('O13: o número recomeça às 6h de Brasília, também com a sessão do banco em UTC', async () => {
+    // Um cartão de um minuto antes de o expediente de agora começar, no relógio da operação, com o número 50.
     await q(
       `insert into producao_pedido (tenant_id, unidade_id, destino_tipo, status, numero, origem, criado_em)
        values ($1,$2,'kds','entregue',50,'balcao',
-               (((now() at time zone 'America/Sao_Paulo')::date - 1)::timestamp + interval '23 hours') at time zone 'America/Sao_Paulo')`,
+               ((((now() at time zone 'America/Sao_Paulo') - interval '6 hours')::date + time '05:59') at time zone 'America/Sao_Paulo'))`,
       [T, B],
     );
     const proximo = (s: ProducaoPedidoService) => (s as any).db.transaction((tx: any) => (s as any).proximoNumero(tx, T, B));

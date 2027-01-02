@@ -6,6 +6,7 @@
 // sistema, sem corte/gaveta automáticos, mas resolve a operação online.
 // Este papel não é a nota: leva o aviso em maiúsculas e em negrito, como a via da térmica (`aviso-nao-fiscal.ts`).
 import { AVISO_NAO_FISCAL } from './aviso-nao-fiscal';
+import { escolhaNoItem } from './escolha-no-item';
 
 const brl = (n: any) =>
   Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -26,7 +27,7 @@ export function imprimirCupomNavegador(
     .map((it: any) => {
       const sub = Number(it.precoUnitario ?? it.preco ?? 0) * Number(it.quantidade || 1);
       const comps = (it.complementos ?? [])
-        .map((cp: any) => (cp.tipo === 'remover' ? `sem ${cp.nome}` : `+ ${cp.nome}`))
+        .map((cp: any) => escolhaNoItem(cp.tipo === 'remover' ? `sem ${cp.nome}` : `+ ${cp.nome}`, it.quantidade))
         .join(' · ');
       return `
         <div class="it">

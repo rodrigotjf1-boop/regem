@@ -14,7 +14,10 @@ import { imprimirCupomNavegador } from '@/lib/print-cupom';
 import { ondeSaiu } from '@/lib/reimpressao';
 import { AvisoPedidoDelivery } from '@/components/pdv/aviso-pedido-delivery';
 import { CancelarVenda } from '@/components/pdv/cancelar-venda';
+import { LinhaDoCupom } from '@/components/pdv/linha-do-cupom';
 import { PedidosDeCancelamento } from '@/components/pdv/pedidos-de-cancelamento';
+import { nomeDaVenda, qualAbrir, type CupomDoBalcao } from '@/lib/cupons-do-balcao';
+import { textoDasEscolhasNoItem } from '@/lib/escolha-no-item';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -24,9 +27,10 @@ const hora = (d?: string) =>
 // Texto dos adicionais de um item. O servidor manda pronto em `complementosTexto` (repetido vira
 // "+ 2x Bacon"; null = a descrição já traz as escolhas). Sem o campo, monta como sempre montou.
 function textoDosAdicionais(it: any): string | null {
-  if (it?.complementosTexto !== undefined) return it.complementosTexto || null;
   const lista = (it?.complementos ?? []) as any[];
-  return lista.length ? lista.map((cp) => (cp.tipo === 'remover' ? `sem ${cp.nome}` : `+ ${cp.nome}`)).join(' · ') : null;
+  const texto =
+    it?.complementosTexto !== undefined ? it.complementosTexto : lista.map((cp) => (cp.tipo === 'remover' ? `sem ${cp.nome}` : `+ ${cp.nome}`)).join(' · ');
+  return textoDasEscolhasNoItem(texto, it?.quantidade) || null;
 }
 
 export default function CuponsPage() {
@@ -35,7 +39,9 @@ export default function CuponsPage() {
   // é null e viraria presidente só depois de montar).
   const [cat, setCat] = useState<string | null>(null);
   const isPresidente = cat === 'presidente';
-  const [cupons, setCupons] = useState<any[] | null>(null);
+  const [cupons, setCupons] = useState<CupomDoBalcao[] | null>(null);
+  // O resultado da busca pela senha: todas as vendas com ela (pedido do dono, 02/01/2027).
+  const [achados, setAchados] = useState<{ senha: string; lista: CupomDoBalcao[] } | null>(null);
   const [erro, setErro] = useState('');
   const [sel, setSel] = useState<any>(null); // cupom detalhado (com itens)
   const [cancelLivre, setCancelLivre] = useState<boolean | null>(null);
@@ -50,7 +56,7 @@ export default function CuponsPage() {
         api.vendasCupons(),
         api.vendasConfig().catch(() => ({ cancelamentoLivre: false })),
       ]);
-      setCupons(cs as any[]);
+      setCupons(cs);
       setCancelLivre(!!(cfg as any).cancelamentoLivre);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao carregar');
@@ -80,9 +86,12 @@ export default function CuponsPage() {
     if (!n) return;
     setBuscando(true);
     try {
-      const c: any = await api.buscarCupomSenha(n);
-      setSel(c);
+      const lista = await api.buscarCuponsSenha(n);
+      setAchados({ senha: n.toUpperCase(), lista });
+      const unico = qualAbrir(lista);
+      if (unico) await abrir(unico);
     } catch (e) {
+      setAchados(null);
       toast.error(e instanceof Error ? e.message : 'Nenhum cupom com essa senha.');
     } finally {
       setBuscando(false);
@@ -113,6 +122,8 @@ export default function CuponsPage() {
       toast.error(e instanceof Error ? e.message : 'Erro ao salvar');
     }
   }
+
+  const naTela = achados?.lista ?? cupons;
 
   return (
     <Shell eyebrow="PDV · vendas" title="Cupons">
@@ -150,8 +161,7 @@ export default function CuponsPage() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') buscarPorSenha();
                 }}
-                inputMode="numeric"
-                placeholder="Ex.: 42"
+                placeholder="Ex.: 42 ou B-42"
               />
             </div>
             <Button type="button" variant="outline" disabled={buscando} onClick={buscarPorSenha}>
@@ -161,55 +171,28 @@ export default function CuponsPage() {
         </Card>
 
         <Card className="p-4">
-          <p className="mb-3 text-sm font-medium text-muted-foreground">
-            Últimas vendas {cupons ? `(${cupons.length})` : ''}
-          </p>
-          {!cupons && <p className="text-sm text-muted-foreground">Carregando…</p>}
-          {cupons?.length === 0 && (
+          {achados ? (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium">
+                {achados.lista.length === 1 ? '1 venda' : `${achados.lista.length} vendas`} com a senha {achados.senha}
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={() => { setAchados(null); setBusca(''); }}>
+                Voltar às últimas vendas
+              </Button>
+            </div>
+          ) : (
+            <div className="mb-3">
+              <p className="text-sm font-medium text-muted-foreground">Últimas vendas {cupons ? `(${cupons.length})` : ''}</p>
+              <p className="text-xs text-muted-foreground">Balcão, mesa, totem e retirada. As entregas ficam em Delivery › Cupons.</p>
+            </div>
+          )}
+          {!cupons && !achados && !erro && <p className="text-sm text-muted-foreground">Carregando…</p>}
+          {!achados && cupons?.length === 0 && (
             <p className="text-sm text-muted-foreground">Nenhuma venda registrada ainda.</p>
           )}
           <div className="space-y-2">
-            {cupons?.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => abrir(c.id)}
-                className="flex w-full items-center gap-3 rounded-lg border border-border p-3 text-left hover:border-primary/50"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium">{c.mesa ? `Mesa ${c.mesa}` : 'Balcão'}</span>
-                    {c.status === 'cancelada' ? (
-                      <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-xs text-destructive">cancelada</span>
-                    ) : c.status === 'falha' ? (
-                      <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">falha no pagamento</span>
-                    ) : (
-                      <span className="rounded bg-ok/10 px-1.5 py-0.5 text-xs text-ok">fechada</span>
-                    )}
-                    {c.status === 'fechada' && c.cancelamentoPedidoEm && (
-                      <span className="rounded bg-warn/10 px-1.5 py-0.5 text-xs font-medium text-warn">cancelamento pedido</span>
-                    )}
-                    {c.forma && <span className="text-xs capitalize text-muted-foreground">{c.forma}</span>}
-                    {c.equipamentoNome && (
-                      <span
-                        className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
-                        title="Equipamento de origem"
-                      >
-                        {c.equipamentoNome}
-                      </span>
-                    )}
-                  </div>
-                  {c.status === 'falha' && c.motivoCancelamento && (
-                    <span className="mt-0.5 block text-xs text-destructive">{c.motivoCancelamento}</span>
-                  )}
-                  <span className="text-xs text-muted-foreground">
-                    {hora(c.canceladaEm ?? c.fechadaEm ?? c.abertaEm)}
-                  </span>
-                </div>
-                <span className={`font-mono text-sm font-bold ${c.status === 'cancelada' ? 'text-muted-foreground line-through' : c.status === 'falha' ? 'text-muted-foreground' : ''}`}>
-                  {brl(Number(c.total))}
-                </span>
-              </button>
+            {naTela?.map((c) => (
+              <LinhaDoCupom key={c.id} cupom={c} aoAbrir={(id) => void abrir(id)} />
             ))}
           </div>
         </Card>
@@ -219,9 +202,9 @@ export default function CuponsPage() {
       {sel && (
         <div className="fixed inset-0 z-30 grid place-items-center overflow-y-auto bg-black/50 p-4" onClick={() => setSel(null)}>
           <Card className="w-full max-w-md p-5" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="font-display font-semibold">
-                {sel.mesa ? `Mesa ${sel.mesa}` : 'Balcão'} · {brl(Number(sel.total))}
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h3 className="min-w-0 break-words font-display font-semibold">
+                {nomeDaVenda(sel)} · <span className="whitespace-nowrap">{brl(Number(sel.total))}</span>
               </h3>
               <Button type="button" variant="ghost" size="sm" onClick={() => setSel(null)}>fechar</Button>
             </div>
@@ -295,6 +278,7 @@ export default function CuponsPage() {
                   venda={sel}
                   aoCancelar={() => {
                     setSel(null);
+                    setAchados(null); // a lista da busca mostrava a venda valendo
                     void reload();
                   }}
                   aoMudar={() => {

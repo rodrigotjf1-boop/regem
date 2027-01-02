@@ -9,6 +9,7 @@ import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
+import { textoDasEscolhasNoItem } from '@/lib/escolha-no-item';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -198,7 +199,7 @@ function PedidoLinha({
         {(p.itens ?? []).map((it: any) => (
           <div key={it.id} className="text-xs">
             <span className="font-medium">{Number(it.quantidade)}× {it.descricao}</span>
-            {it.complementosTexto && <span className="text-muted-foreground"> · {it.complementosTexto}</span>}
+            {it.complementosTexto && <span className="text-muted-foreground"> · {textoDasEscolhasNoItem(it.complementosTexto, it.quantidade)}</span>}
           </div>
         ))}
       </div>

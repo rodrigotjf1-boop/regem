@@ -8,6 +8,7 @@
 //
 // Fora daqui por enquanto: "Relatórios de vendas" (cai com a resposta genérica — as 11 abas leem formatos próprios).
 import { comALojaEscolhida, fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { relatorioPedidos } from './acerto-entregador.mjs';
 
 const TUDO = { ver: true, criar: true, editar: true, excluir: true };
 // O azulejo do mapa simulado (1×1 transparente), o mesmo do roteiro da área de entrega.
@@ -580,6 +581,13 @@ const TELAS = [
     marcas: (p) => [menu(p, '/delivery/entregadores'), p.locator('main').getByLabel('Como o entregador é pago').first(), botao(p, 'Salvar configurações')],
   },
   { id: 'reimprimir-cancelar-venda', caminho: '/cupons', marcas: (p) => [menu(p, '/cupons'), rotulado(p, 'Buscar por senha/nº'), em(p, ':text("Últimas vendas")')] },
+  {
+    id: 'cupons-do-delivery', caminho: '/delivery/cupons',
+    respostas: { '/delivery/relatorio/pedidos': relatorioPedidos({ periodo: 'turno' }) },
+    // na tabela a ação é só o ícone, com o nome no título do botão
+    passo: (p) => em(p, 'button[title="Abrir"]').waitFor({ timeout: 8000 }).catch(() => {}),
+    marcas: (p) => [menu(p, '/delivery/cupons'), botao(p, 'Hoje'), em(p, 'button[title="Abrir"]')],
+  },
   // A aba "Integrações": um cartão por plataforma (a lista vem do servidor; vazia, a aba não mostra nenhum)
   {
     id: 'ligar-ifood-99', caminho: '/delivery/configuracoes?aba=integracoes',

@@ -36,7 +36,7 @@ export function KdsCartaoItem({ g, limites }: { g: GrupoDeItem; limites: Limites
           // Pedido alterado (mig 362): o item que entrou leva NOVO; o que saiu fica riscado com TIRAR até o "Visto".
           const tirar = itemTirado(l.item);
           const novo = l.item.status === 'novo';
-          const comp = linhasDasEscolhas(l.item.complementosTexto);
+          const comp = linhasDasEscolhas(l.item.complementosTexto, l.item.quantidade);
           return (
             <li key={`${l.pedido.id}-${ix}`} className={`k-it${tirar ? ' tirar' : ''}`} data-kds-item={tirar ? 'tirar' : novo ? 'novo' : undefined}>
               <span className="k-q">{Number(l.item.quantidade)}×</span>

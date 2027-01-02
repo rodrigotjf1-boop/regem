@@ -30,7 +30,8 @@ const pedido = (id, numero, cliente, extra = {}) => ({
   clienteNome: cliente, clientePedidosCount: 4, clienteTelefone: '21900000000', observacao: null, comandaId: `com-${id}`, pago: false, statusPagamento: 'na_entrega',
   formaPagamento: 'dinheiro', formaPagamentoLabel: 'Dinheiro', trocoPara: null, total: '54.90', taxaEntrega: '0.00', desconto: '0.00', descontos: [], descontoLinhas: [],
   pagamentos: [{ rotulo: 'dinheiro', valor: 54.9, prepago: false }], itens: [{ descricao: 'TRIO X-Tudo', quantidade: 1, precoUnitario: 54.9, complementos: [] }],
-  chegada: null, senha: numero, senhaPrefixo: 'D', codigoRetirada: null, logistica: null, avisadoProntoEm: null, avisoDoPronto: null, espera: null, naoBusca: null, ...extra,
+  chegada: null, senha: numero, senhaPrefixo: 'D', codigoRetirada: null, logistica: null, avisadoProntoEm: null, avisoDoPronto: null, espera: null, naoBusca: null,
+  voltaNoPix: null, ...extra,
 });
 const SEM_BUSCAR = 'Carla Menezes de Teste';
 // O "Pronto" da cozinha já tentou avisar (`aviso-do-pronto.ts`): a hora em que saiu, ou o motivo de não ter saído.
@@ -131,7 +132,10 @@ const medir = (page, dentro = 'main, [role="dialog"], [role="alertdialog"]') =>
   }, dentro);
 
 export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, larguras }) {
-  /** Abre uma tela com a API simulada. `S.envios`: cada gravação ([caminho, corpo]). `S.falhar`: o caminho cuja 1ª leitura falha. */
+  /**
+   * Abre uma tela com a API simulada. `S.envios`: cada gravação ([caminho, corpo]). `S.falhar`: o caminho cuja 1ª leitura falha.
+   * `S.pix`: quanto volta para o cliente no Pix se o pedido do caso for cancelado (ausente = nada).
+   */
   async function abrir(caminho, w, S = {}, token = GERENTE) {
     S.envios = [];
     const lista = DA_RETIRADA();
@@ -159,6 +163,7 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
         return responder(route, { espera: espera(26, { avisadoEm: ha(16), avisoSaiu: true }), cliente: { pedidos: 2, classe: 'alerta', comMaisUm: 'bloqueado' } });
       if (/^\/delivery\/pedidos\/[^/]+\/retirada\/esperar$/.test(p)) return responder(route, { ok: true, guardadoAte: ha(-10) });
       if (/^\/delivery\/pedidos\/[^/]+\/cancelar$/.test(p)) return responder(route, { ok: true });
+      if (/^\/delivery\/pedidos\/[^/]+\/volta-no-pix$/.test(p)) return responder(route, { voltaNoPix: S.pix ?? null });
       if (p === '/delivery/retirada/nao-buscadas') return responder(route, clientes);
       if (p === '/delivery/retirada/nao-buscadas/decidir') {
         const l = clientes.linhas.find((x) => x.telefone === S.envios.at(-1)[1].telefone);
@@ -264,6 +269,7 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
         await page.locator('[data-conta-do-cliente]').waitFor({ timeout: 10000 });
         ok(await page.getByLabel('O cliente não veio buscar').isChecked(), `${w}px · Cancelamento: depois do segundo prazo, o motivo já vem marcado`);
         ok(limpo(await page.locator('[data-conta-do-cliente]').innerText()).includes('a contagem de ninguém muda'), `${w}px · Cancelamento: no iFood, a frase diz que não conta para ninguém`);
+        ok((await page.locator('[data-aviso-do-pix]').count()) === 0, `${w}px · Cancelamento: sem Pix online, o aviso do Pix não aparece`);
         semErro(erros, `${w}px · Retirada`);
       } finally {
         await ctx.close();
@@ -315,7 +321,9 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
 
     // ── 3) o caso no Atendimento ──
     await parte('Atendimento', w, async () => {
-      const S = {};
+      // Três casos do Pix (pedido do dono, 02/01/2027): no celular o pedido foi pago no Pix; a 1280 a conferência falha uma vez; no
+      // resto, nada volta e o aviso nem aparece.
+      const S = w < 700 ? { pix: 54.9 } : w === 1280 ? { falhar: '/delivery/pedidos/r3/volta-no-pix' } : {};
       const { ctx, page, erros } = await abrir('/atendimento', w, S);
       try {
         await abrirCaso(page, 'c-ret');
@@ -334,7 +342,18 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
         await semSobra(page, `${w}px · Atendimento, cancelamento aberto`);
         if (w === 375 || w === 1280) await dialogo.screenshot({ path: foto(`retirada-sem-buscar-caso-${w}.png`) });
         await dialogo.locator('#caso-retirada-senha').fill('senha-de-teste');
-        await dialogo.getByRole('button', { name: 'Cancelar o pedido', exact: true }).click();
+        const avisoDoPix = dialogo.locator('[data-aviso-do-pix]');
+        const cancelarAgora = dialogo.getByRole('button', { name: 'Cancelar o pedido', exact: true });
+        if (S.pix) {
+          ok(limpo(await avisoDoPix.innerText()).includes('Atenção: R$ 54,90 volta para o cliente'), `${w}px · Atendimento: pago no Pix, a tela avisa quanto volta`);
+          ok(await cancelarAgora.isDisabled(), `${w}px · Atendimento: sem confirmar o Pix, não cancela`);
+          await dialogo.getByLabel('Sim, devolver R$ 54,90 ao cliente').check();
+        } else if (S.falhar) {
+          ok(limpo(await avisoDoPix.innerText()).includes('não consegui conferir o pagamento') && (await cancelarAgora.isDisabled()), `${w}px · Atendimento: sem conseguir conferir, avisa e não cancela`);
+          await avisoDoPix.getByRole('button', { name: 'Tentar de novo' }).click();
+          await avisoDoPix.waitFor({ state: 'detached', timeout: 10000 });
+        } else ok((await avisoDoPix.count()) === 0, `${w}px · Atendimento: sem Pix online, o aviso não aparece`);
+        await cancelarAgora.click();
         await dialogo.waitFor({ state: 'detached', timeout: 10000 });
         const corpo = S.envios.find(([p]) => p === '/delivery/pedidos/r3/cancelar')?.[1] ?? {};
         ok(corpo.naoRetirou === true && corpo.motivo === 'O cliente não veio buscar' && corpo.senha === 'senha-de-teste', `${w}px · Atendimento: o cancelamento leva o motivo que conta`);

@@ -21,6 +21,7 @@ import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante, avisarViaDaRetirada } from '@/lib/comprovante';
 import { BotaoDeConversa } from '@/components/delivery/botao-de-conversa';
 import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-perda';
+import { AvisoDoPix, useAvisoDoPix } from '@/components/delivery/aviso-do-pix';
 import { MotivoDoCancelamento, useMotivoDoCancelamento } from '@/components/delivery/motivo-do-cancelamento';
 import { SituacoesContadas } from '@/components/ui/lista';
 import { ClientesEsperando, minutosDesde, ondeDaChegada } from '@/components/pdv/clientes-esperando';
@@ -911,6 +912,7 @@ function CancelarModal({
   pedido: any; onClose: () => void; onDone: () => void;
 }) {
   const motivo = useMotivoDoCancelamento(pedido);
+  const pix = useAvisoDoPix({ valor: pedido.voltaNoPix, pedidoId: pedido.id });
   const [senha, setSenha] = useState('');
   const campoSenha = useSenhaSemSalvar(); // o navegador não oferece guardar a senha do gestor (PC da loja)
   const [reaproveitado, setReaproveitado] = useState(true);
@@ -936,7 +938,10 @@ function CancelarModal({
 
   return (
     <Modal onClose={onClose} titulo={`Cancelar pedido ${pedidoNoTitulo(pedido)}`}>
-      <MotivoDoCancelamento id="retirada-motivo" m={motivo} />
+      <div className="space-y-3">
+        <AvisoDoPix id="retirada-pix" m={pix} />
+        <MotivoDoCancelamento id="retirada-motivo" m={motivo} />
+      </div>
 
       {jaProduziu && (
         <>
@@ -972,7 +977,7 @@ function CancelarModal({
 
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose} disabled={busy}>Voltar</Button>
-        <Button variant="destructive" onClick={confirmar} disabled={busy}>Cancelar pedido</Button>
+        <Button variant="destructive" onClick={confirmar} disabled={busy || !pix.liberado}>Cancelar pedido</Button>
       </div>
     </Modal>
   );

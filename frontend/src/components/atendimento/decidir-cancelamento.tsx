@@ -7,6 +7,7 @@ import { avisarComprovante } from '@/lib/comprovante';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { Button } from '@/components/ui/button';
 import { Dialogo } from '@/components/ui/sobreposto';
+import { AvisoDoPix, useAvisoDoPix } from '@/components/delivery/aviso-do-pix';
 import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-perda';
 import type { CasoDaFila } from '@/lib/atendimento';
 
@@ -28,6 +29,7 @@ export function DecidirCancelamento({ caso, aoDecidir }: { caso: CasoDaFila; aoD
   const [senha, setSenha] = useState('');
   const [erro, setErro] = useState('');
   const campoSenha = useSenhaSemSalvar(); // o navegador não oferece guardar a senha do gestor (V54)
+  const pix = useAvisoDoPix({ pedidoId: caso.pedidoId }, aceitando);
   const temCozinha = !caso.pedidoStatus || STATUS_COM_COZINHA.includes(String(caso.pedidoStatus));
 
   async function decidir(aceita: boolean) {
@@ -94,7 +96,7 @@ export function DecidirCancelamento({ caso, aoDecidir }: { caso: CasoDaFila; aoD
               <Button
                 type="button"
                 className="bg-destructive text-white hover:bg-destructive/90"
-                disabled={enviando || !senha.trim()}
+                disabled={enviando || !senha.trim() || !pix.liberado}
                 onClick={() => decidir(true)}
               >
                 Cancelar o pedido
@@ -104,6 +106,7 @@ export function DecidirCancelamento({ caso, aoDecidir }: { caso: CasoDaFila; aoD
         >
           <div className="space-y-3 text-sm">
             <p>O pedido é cancelado, como no painel do Delivery.</p>
+            <AvisoDoPix id="caso-cancelar-pix" m={pix} />
             <label className="block space-y-1">
               <span className="font-semibold">Motivo</span>
               <input

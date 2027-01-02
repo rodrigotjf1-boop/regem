@@ -9,6 +9,7 @@ import type { PinDaPagina, VistaDoLinkDoMister } from './mister-link';
 import type { VistaDoRelatorioPublico } from './mister-relatorio';
 import type { RepasseDa99 } from './banco-repasses';
 import type { PedidoDeCancelamento } from './pedidos-de-cancelamento';
+import type { CupomDoBalcao } from './cupons-do-balcao';
 import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
 import type { CorpoDoRecebimento, ListaDoPix, PixRecebido, RespostaDoPix } from './pix-transferido';
 import type { CamposDoTipo, ListaDeTipos, Sangria, SangriasDoPeriodo } from './sangrias';
@@ -1679,10 +1680,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ativo }),
     }),
-  vendasCupons: () => req('/vendas/cupons'),
+  vendasCupons: (): Promise<CupomDoBalcao[]> => req('/vendas/cupons'),
   vendasCupom: (id: string) => req(`/vendas/cupons/${id}`),
-  buscarCupomSenha: (senha: string | number) =>
-    req(`/vendas/cupons/busca?senha=${encodeURIComponent(String(senha))}`),
+  // Todas as vendas do balcão com a senha ("42", "B-42"), a mais nova primeiro.
+  buscarCuponsSenha: (senha: string): Promise<CupomDoBalcao[]> => req(`/vendas/cupons/busca?${new URLSearchParams({ senha, lista: '1' })}`),
   reimprimirCupom: (id: string, equipamentoId?: string | null) =>
     req(`/vendas/cupons/${id}/reimprimir`, { method: 'POST', body: JSON.stringify({ equipamentoId: equipamentoId ?? null }) }),
   cancelarVenda: (id: string, body: Record<string, unknown>) =>
@@ -1758,6 +1759,8 @@ export const api = {
     }),
   // A retirada que ninguém busca (mig 629): a espera e o cliente de um pedido, "Esperar mais 10 min", e Clientes › Retiradas não
   // buscadas (a lista e a decisão de liberar ou bloquear, com o motivo).
+  // Quanto volta ao cliente pelo Pix se este pedido for cancelado (`aviso-do-pix.tsx`).
+  voltaNoPixDoPedido: (id: string): Promise<{ voltaNoPix: number | null }> => req(`/delivery/pedidos/${id}/volta-no-pix`),
   retiradaDoPedido: (id: string) => req(`/delivery/pedidos/${id}/retirada`),
   esperarMaisRetirada: (id: string) => req(`/delivery/pedidos/${id}/retirada/esperar`, { method: 'POST', body: '{}' }),
   retiradasNaoBuscadas: () => req('/delivery/retirada/nao-buscadas'),

@@ -3,7 +3,7 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Opt
 import { randomUUID } from 'crypto';
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { colaborador, pedidoExterno, pedidoExternoPagamento, unidade } from '../../db/schema';
+import { colaborador, comanda, pedidoExterno, pedidoExternoPagamento, unidade } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { condUnidade, condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
@@ -681,8 +681,9 @@ export class AcertoEntregadorService {
         ? and(gte(pedidoExterno.criadoEm, new Date(per.inicio as string)), per.fim ? lte(pedidoExterno.criadoEm, new Date(per.fim)) : undefined)
         : noPeriodoDeDias(pedidoExterno.criadoEm, per.dia, per.dia);
     const rows: any[] = await this.db
-      .select({ ...colunas, raw: rawDoPagamento() })
+      .select({ ...colunas, raw: rawDoPagamento(), vendaStatus: comanda.status, vendaCanceladaEm: comanda.canceladaEm, vendaMotivo: comanda.motivoCancelamento })
       .from(pedidoExterno)
+      .leftJoin(comanda, and(eq(comanda.id, pedidoExterno.comandaId), eq(comanda.tenantId, pedidoExterno.tenantId)))
       .where(
         and(
           eq(pedidoExterno.tenantId, tenantId),

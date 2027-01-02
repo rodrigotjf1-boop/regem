@@ -19,10 +19,14 @@ import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { TerminalAtual } from '../../auth/terminal-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
+import { temUmaDe } from '../../auth/permissoes';
 import { VendasService } from './vendas.service';
 import { VendaBalcaoDto } from './dto/venda-balcao.dto';
 import { exigirBooleano } from '../../common/exigir';
 import { lerConsultaDasRetiradas, pedePagina } from './consulta-das-retiradas';
+
+/** Chegou pela área "Delivery" (Delivery › Cupons) e não tem nenhuma das do balcão: só mexe em venda de pedido de entrega. */
+const soDoDelivery = (u: AuthUser) => u.categoria !== 'presidente' && !temUmaDe(u.permissoes, ['pdv', 'mesas', 'cupons']);
 
 // PDV — operador de balcão. Guarda de perfil no servidor: as áreas pdv/mesas/cupons
 // exigem a permissão do perfil (@RequirePerm). Sem @RequirePerm/@Roles no método,
@@ -273,8 +277,8 @@ export class VendasController {
   // ----- Cupons & cancelamento -----
   @Get('cupons')
   @RequirePerm('cupons')
-  cupons(@CurrentUser() user: AuthUser) {
-    return this.service.listarCupons(user.tenantId);
+  cupons(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null) {
+    return this.service.listarCupons(user.tenantId, unidadeId);
   }
 
   // Os pedidos de cancelamento em aberto (mig 626): quem não cancela sozinho pede; o gerente ou o presidente responde. Antes de
@@ -285,29 +289,40 @@ export class VendasController {
     return this.service.pedidosDeCancelamento(user.tenantId, unidadeId);
   }
 
-  // Pede do próprio caixa também ("Buscar / cancelar cupom" do Balcão): basta uma das áreas.
+  // Pede do próprio caixa também ("Buscar / cancelar cupom" do Balcão) e de Delivery › Cupons: basta uma das áreas.
   @Post('cupons/:id/pedir-cancelamento')
-  @RequirePermUmaDe('pdv', 'mesas', 'cupons')
-  pedirCancelamento(
+  @RequirePermUmaDe('pdv', 'mesas', 'cupons', 'delivery')
+  async pedirCancelamento(
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() unidadeId: string | null,
     @Param('id') id: string,
     @Body() dto: any,
   ) {
+    if (soDoDelivery(user)) await this.service.exigirVendaDeEntrega(user.tenantId, id);
     return this.service.pedirCancelamento(user, unidadeId, id, dto?.motivo);
   }
 
   // O gestor recusa; quem pediu desiste (o serviço confere qual dos dois).
   @Post('cupons/:id/tirar-pedido-de-cancelamento')
-  @RequirePermUmaDe('pdv', 'mesas', 'cupons')
-  tirarPedidoDeCancelamento(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null, @Param('id') id: string) {
+  @RequirePermUmaDe('pdv', 'mesas', 'cupons', 'delivery')
+  async tirarPedidoDeCancelamento(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null, @Param('id') id: string) {
+    if (soDoDelivery(user)) await this.service.exigirVendaDeEntrega(user.tenantId, id);
     return this.service.tirarPedidoDeCancelamento(user, unidadeId, id);
   }
 
-  // Busca por senha — precisa vir ANTES de :id p/ não ser capturada pela rota.
+  // Busca por senha ("42" ou "B-42") — precisa vir ANTES de :id p/ não ser capturada pela rota. Com `lista=1`, todas as vendas do balcão
+  // com aquela senha; sem ela (a tela aberta antes da atualização), só a mais nova, já aberta.
   @Get('cupons/busca')
-  buscarCupom(@CurrentUser() user: AuthUser, @Query('senha') senha: string) {
-    return this.service.buscarCupomPorSenha(user.tenantId, Number(senha));
+  @RequirePermUmaDe('pdv', 'mesas', 'cupons')
+  buscarCupom(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() unidadeId: string | null,
+    @Query('senha') senha: string,
+    @Query('lista') lista?: string,
+  ): Promise<unknown> {
+    return lista === '1'
+      ? this.service.buscarCupons(user.tenantId, unidadeId, senha)
+      : this.service.buscarCupomPorSenha(user.tenantId, unidadeId, senha);
   }
 
   @Get('cupons/:id')
@@ -318,7 +333,7 @@ export class VendasController {
   // As partes de cada item da venda (o lanche, a batata, a bebida do trio) para a perda do cancelamento — pedido do dono,
   // 06/12/2026. A mesma permissão de quem cancela (`comandas/:id/cancelar`).
   @Get('cupons/:id/perda/partes')
-  @RequirePermUmaDe('pdv', 'mesas', 'cupons')
+  @RequirePermUmaDe('pdv', 'mesas', 'cupons', 'delivery')
   partesDaPerda(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.partesDaPerda(user.tenantId, id);
   }
@@ -336,16 +351,18 @@ export class VendasController {
     return this.service.reimprimirCupom(user.tenantId, user.colaboradorId, id, dto?.equipamentoId ?? null, terminalId);
   }
 
-  // O botão está em Cupons e no "Buscar / cancelar cupom" do Balcão: basta uma das áreas (pedido do dono, 26/12/2026 — só com "Mesas" a Execução nem
-  // chegava ao aviso). Quem decide se a pessoa cancela sozinha é o serviço: o gestor, o cancelamento livre ou a senha de quem libera.
+  // O botão está em Cupons, no "Buscar / cancelar cupom" do Balcão e em Delivery › Cupons: basta uma das áreas (pedido do dono, 26/12/2026 — só com
+  // "Mesas" a Execução nem chegava ao aviso). Quem decide se a pessoa cancela sozinha é o serviço: o gestor, o cancelamento livre ou a
+  // senha de quem libera.
   @Post('comandas/:id/cancelar')
-  @RequirePermUmaDe('pdv', 'mesas', 'cupons')
-  cancelar(
+  @RequirePermUmaDe('pdv', 'mesas', 'cupons', 'delivery')
+  async cancelar(
     @CurrentUser() user: AuthUser,
     @TerminalAtual() terminalId: string | null,
     @Param('id') id: string,
     @Body() dto: any,
   ) {
+    if (soDoDelivery(user)) await this.service.exigirVendaDeEntrega(user.tenantId, id);
     return this.service.cancelar(
       user.tenantId,
       user.colaboradorId,

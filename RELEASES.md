@@ -23,6 +23,16 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **Cupons do balcão e do delivery, o Pix que volta com confirmação e a senha que não zera à meia-noite (ERR-2201 a ERR-2206 e ERR-2208; 02/01/2027; sem migration) —
+  depois do `.exe` 1.30.27; A MAIOR PARTE PEDE A LOJA.**
+  **Precisa do `.zip` (ou do `.exe`) na loja com servidor:** PDV · Balcão › Cupons só com balcão, mesa, totem e retirada, e a lista quando a senha se repete; a tela
+  nova Delivery › Cupons; o aviso do Pix que volta, com a confirmação, em toda tela que cancela; a senha do balcão e do totem e o número do pedido recebido
+  pelo servidor da loja, que passam a recomeçar às 6h; "+ 2x blend (1 em cada)" e a bebida em negrito nas vias; e o comprovante do cancelamento na impressora da via
+  do delivery.
+  **Só da nuvem, vale no merge:** as mesmas telas no navegador pela internet, e o número do pedido que nasce na nuvem (cardápio online, WhatsApp, iFood e 99), que
+  também passa a recomeçar às 6h. Também só da nuvem: o pedido da 99 com adicional pago entra com o preço certo no item (ERR-2207).
+  **Depois de atualizar a loja:** conferir em Configurações › Impressoras e cupons a linha nova "Cancelamento do delivery"; ela nasce em "Nas mesmas da via do
+  delivery". A linha "Caixa do delivery" segue com o fechamento, o acerto e a lista. Nuvem nova com loja antiga funciona: a rota antiga da busca continua.
 - **O atendente confirma que a cópia dos dados é entregue (ERR-2200; 02/01/2027; sem migration) — só da nuvem, vale no merge.** Antes, dizia ao
   cliente que não conseguia confirmar. Também diz como a loja confere a pessoa e por onde a cópia chega, não promete mais guardar o item de quem deixa
   para depois (ERR-2209) e não diz que o app do iFood mostra se a cozinha atendeu o recado (ERR-2210).

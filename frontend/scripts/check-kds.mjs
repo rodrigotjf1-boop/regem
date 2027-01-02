@@ -11,11 +11,12 @@ import ts from 'typescript';
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lib');
 const tmp = mkdtempSync(join(tmpdir(), 'check-kds-'));
-for (const nome of ['senha', 'kds-fila', 'origem-api', 'kds-tema', 'hoje-na-loja', 'pausa-do-pagamento']) {
+for (const nome of ['senha', 'escolha-no-item', 'kds-fila', 'origem-api', 'kds-tema', 'hoje-na-loja', 'pausa-do-pagamento']) {
   const js = ts.transpileModule(readFileSync(join(raiz, `${nome}.ts`), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
   })
     .outputText.replace("'./senha'", "'./senha.mjs'")
+    .replace("'./escolha-no-item'", "'./escolha-no-item.mjs'")
     .replace("'./hoje-na-loja'", "'./hoje-na-loja.mjs'")
     .replace("'./pausa-do-pagamento'", "'./pausa-do-pagamento.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
@@ -681,6 +682,11 @@ try {
       undefined,
     ];
     for (const t of exemplos) assert.deepEqual(k.linhasDasEscolhas(t), servidor.linhasDasEscolhas(t), `"${t}"`);
+    // Com a quantidade do item (pedido do dono, 02/01/2027): quantos ao todo e quantos em cada um.
+    for (const q of [1, 2, '3', 10, 0.5, 1.5, 0, null, undefined, 'x'])
+      for (const t of [...exemplos, 'conferir no pedido: Queijo A ou nenhum', '+ 3X bacon'])
+        assert.deepEqual(k.linhasDasEscolhas(t, q), servidor.linhasDasEscolhas(t, q), `"${t}" em ${q}`);
+    assert.deepEqual(k.linhasDasEscolhas('+ blend 150gr · sem Cebola', 2), ['+ 2x blend 150gr (1 em cada)', 'sem Cebola (nos 2)']);
     assert.equal(k.SEPARADOR_ESCOLHAS, servidor.SEPARADOR_ESCOLHAS);
     assert.deepEqual(k.linhasDasEscolhas('Batata média · 2x Coca-Cola'), ['+ Batata média', '+ 2x Coca-Cola']);
   });

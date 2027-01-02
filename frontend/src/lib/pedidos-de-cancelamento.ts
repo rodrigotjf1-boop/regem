@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { soAMaisNova } from './leitura-mais-nova';
 import { lerComAbaVisivel } from './leitura-com-aba-visivel';
+import type { OrigemDaVenda } from './cupons-do-balcao';
 
 // OS PEDIDOS DE CANCELAMENTO DE VENDA (pedido do dono, 26/12/2026: "a tela de cupons tem que ficar disponível para execução, se não ela
 // não consegue pedir um cancelamento para alguém depois autorizar"). Quem não cancela sozinho pede, em Cupons ou no "Buscar / cancelar
@@ -21,6 +22,7 @@ export type PedidoDeCancelamento = {
   motivo: string | null;
   porId: string | null;
   porNome: string | null;
+  origem?: OrigemDaVenda;
 };
 
 /** Cancela sem pedir a ninguém (o mesmo `ehGestor` do servidor). */
@@ -28,9 +30,7 @@ export const cancelaSozinho = (categoria: string | null): boolean => ['president
 /** Recusa o pedido dos outros: quem libera (o `NIVEIS_QUE_LIBERAM` do servidor) e o suporte. */
 export const recusaPedido = (categoria: string | null): boolean => cancelaSozinho(categoria) || categoria === 'supervisao';
 
-/** "Senha D42 · Mesa 3" — como a venda é chamada no pedido. */
-export const nomeDaVenda = (v: { senha?: number | null; senhaPrefixo?: string | null; mesa?: string | null }): string =>
-  [v.senha != null ? `Senha ${v.senhaPrefixo ?? ''}${v.senha}` : null, v.mesa ? `Mesa ${v.mesa}` : 'Balcão'].filter(Boolean).join(' · ');
+export { nomeDaVenda } from './cupons-do-balcao';
 
 const MUDOU = 'regem:pedidos-de-cancelamento';
 /** Avisa as outras partes da tela (o topo, a lista) que um pedido entrou ou saiu. */

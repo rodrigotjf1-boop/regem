@@ -25,9 +25,10 @@ describe('quem chega às rotas do cancelamento', () => {
     const perm = Reflect.getMetadata(REQUIRE_PERM, (VendasController.prototype as any)[metodo]);
     return perm?.umaDe ?? [perm?.modulo];
   };
-  it('pedir, desistir e cancelar: basta Balcão, Mesas ou Cupons; a lista dos pedidos é da tela Cupons', () => {
+  it('pedir, desistir e cancelar: basta Balcão, Mesas, Cupons ou Delivery (este, só a entrega: `cupons-do-balcao-pg.spec`); a lista dos pedidos é da tela Cupons', () => {
     for (const m of ['pedirCancelamento', 'tirarPedidoDeCancelamento', 'cancelar', 'partesDaPerda'])
-      expect([...areas(m)].sort()).toEqual(['cupons', 'mesas', 'pdv']);
+      expect([...areas(m)].sort()).toEqual(['cupons', 'delivery', 'mesas', 'pdv']);
+    expect([...areas('buscarCupom')].sort()).toEqual(['cupons', 'mesas', 'pdv']);
     expect(areas('pedidosDeCancelamento')).toEqual(['cupons']);
   });
 });
@@ -135,7 +136,7 @@ descrever('o pedido de cancelamento da venda (Postgres real)', () => {
     expect(await estornos(l)).toBe(0);
     const [p, ...mais] = await vendas.pedidosDeCancelamento(l.t, l.u);
     expect(mais).toHaveLength(0);
-    expect(p).toMatchObject({ id, motivo: 'cliente desistiu', porNome: 'Ana', porId: l.ana.colaboradorId });
+    expect(p).toMatchObject({ id, motivo: 'cliente desistiu', porNome: 'Ana', porId: l.ana.colaboradorId, origem: 'balcao' });
     expect(Number(p.total)).toBe(25);
     expect(await vendas.getCupom(l.t, id)).toMatchObject({ cancelamentoPedidoMotivo: 'cliente desistiu', cancelamentoPedidoPorNome: 'Ana' });
     expect(((await vendas.listarCupons(l.t)) as any[]).find((c) => c.id === id).cancelamentoPedidoEm).toBeTruthy();

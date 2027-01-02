@@ -11,12 +11,13 @@ import ts from 'typescript';
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = join(aqui, '..', 'src', 'lib');
 const tmp = mkdtempSync(join(tmpdir(), 'check-kds-tela-'));
-for (const nome of ['senha', 'pausa-do-pagamento', 'kds-fila', 'hoje-na-loja', 'kds-tela']) {
+for (const nome of ['senha', 'pausa-do-pagamento', 'escolha-no-item', 'kds-fila', 'hoje-na-loja', 'kds-tela']) {
   const js = ts.transpileModule(readFileSync(join(raiz, `${nome}.ts`), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
   })
     .outputText.replace("'./senha'", "'./senha.mjs'")
     .replace("'./hoje-na-loja'", "'./hoje-na-loja.mjs'")
+    .replace("'./escolha-no-item'", "'./escolha-no-item.mjs'")
     .replace("'./pausa-do-pagamento'", "'./pausa-do-pagamento.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }
