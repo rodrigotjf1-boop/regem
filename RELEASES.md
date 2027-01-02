@@ -23,6 +23,17 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **Cupons do balcão e do delivery, o Pix que volta com confirmação e a senha que não zera à meia-noite (ERR-2201 a ERR-2206 e ERR-2208; 02/01/2027; sem migration) —
+  depois do `.exe` 1.30.27; A MAIOR PARTE PEDE A LOJA.**
+  **Precisa do `.zip` (ou do `.exe`) na loja com servidor:** PDV · Balcão › Cupons só com balcão, mesa, totem e retirada, e a lista quando a senha se repete; a tela
+  nova Delivery › Cupons; o aviso do Pix que volta, com a confirmação, em toda tela que cancela; a senha do balcão e do totem e o número do pedido recebido
+  pelo servidor da loja, que passam a recomeçar às 6h; "+ 2x blend (1 em cada)" e a bebida em negrito nas vias; e o comprovante do cancelamento na impressora da via
+  do delivery.
+  **Só da nuvem, vale no merge:** as mesmas telas no navegador pela internet, e o número do pedido que nasce na nuvem (cardápio online, WhatsApp, iFood e 99), que
+  também passa a recomeçar às 6h.
+  **Depois de atualizar a loja:** conferir em Configurações › Impressoras e cupons a linha nova "Cancelamento do delivery"; ela nasce em "Nas mesmas da via do
+  delivery". A linha "Caixa do delivery" segue com o fechamento, o acerto e a lista. Nuvem nova com loja antiga funciona: a rota antiga da busca continua.
+
 - **A pausa deixa terminar quem já montava o pedido, e o aviso do bairro atendido só em parte (02/01/2027; sem migration) — só da nuvem, vale no
   merge.** Quem pôs item na sacola antes de a loja pausar termina em até 10 minutos, no cardápio online e no WhatsApp. O bairro com "parcial" ou
   "consultar" no nome mostra, antes do pagamento, que a entrega é só em parte dele, com o botão para perguntar à loja. O atendente confere o bairro dito na primeira mensagem antes de montar o pedido (ERR-2199).
