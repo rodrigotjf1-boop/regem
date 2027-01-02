@@ -1555,17 +1555,17 @@ describe('os dados pessoais, no WhatsApp: a ferramenta atende e o Regem confere'
   });
 
   it('"façam vocês": a mensagem seguinte leva o lembrete, e o pedido fica anotado', async () => {
-    const m = montar([pedir(true), texto(anotado().paraOCliente!)], { dados: que(anotado()), memoria: [ofereceu] });
+    const m = montar([pedir(true), texto(anotado('apagar').paraOCliente!)], { dados: que(anotado('apagar')), memoria: [ofereceu] });
     const trilha = await m.servico.responder({ ...msg, texto: 'façam vocês' });
     expect(falaParaAIa(m.perguntas[0])).toContain('nada foi anotado ainda');
     expect(m.entradas).toEqual([['pedido_dos_dados', { quer: 'apagar', aLojaFaz: true, quem: 'cliente', nome: '' }]]);
-    expect(m.respondidos[0].texto).toBe(anotado().paraOCliente);
+    expect(m.respondidos[0].texto).toBe(anotado('apagar').paraOCliente);
     expect(m.guardados[0][2].consultas).toEqual([ANOTOU]);
     expect(trilha.trava).toBeNull();
   });
 
   it('disse "anotei" sem chamar a ferramenta: o rascunho não sai, e a segunda tentativa anota de verdade', async () => {
-    const m = montar([texto(anotado().paraOCliente!), pedir(true), texto(anotado().paraOCliente!)], { dados: que(anotado()), memoria: [ofereceu] });
+    const m = montar([texto(anotado('apagar').paraOCliente!), pedir(true), texto(anotado('apagar').paraOCliente!)], { dados: que(anotado('apagar')), memoria: [ofereceu] });
     const trilha = await m.servico.responder({ ...msg, texto: 'pode ser vocês' });
     expect(falaParaAIa(m.perguntas[1])).toContain('não passou por pedido_dos_dados');
     expect(m.executadas).toEqual(['pedido_dos_dados']);

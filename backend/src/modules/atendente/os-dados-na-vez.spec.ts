@@ -41,7 +41,7 @@ describe('quando a resposta não pode sair assim', () => {
   });
 
   it('ofereceu, perguntou, anotou ou chamou a equipe: a resposta sai', () => {
-    for (const r of [oferecerOCardapio(), perguntarOQue(), perguntarSePode('copia', 'cliente'), perguntarSePode('corrigir', 'cliente'), sairDasOfertas(), anotado(), jaAnotado()])
+    for (const r of [oferecerOCardapio(), perguntarOQue(), perguntarSePode('copia', 'cliente'), perguntarSePode('corrigir', 'cliente'), sairDasOfertas(), anotado('apagar'), jaAnotado('apagar')])
       expect([r.paraOCliente, usou(naVez(), r).falta(r.paraOCliente ?? '')]).toEqual([r.paraOCliente, false]);
     expect(usou(naVez(), { ok: true, id: 'caso-1' }, 'chamar_atendente').falta('Já passei os seus dados à equipe.')).toBe(false);
   });
@@ -62,7 +62,7 @@ describe('quando a resposta não pode sair assim', () => {
   it('na mensagem seguinte: "anotei" sem a ferramenta falta; o assunto que mudou, não', () => {
     const v = () => naVez({ fala: null, ultimaVez: depoisDaOferta });
     expect(v().falta('Anotei o seu pedido. A loja responde em até 15 dias.')).toBe(true);
-    expect(usou(v(), anotado()).falta('Anotei o seu pedido. A loja responde em até 15 dias.')).toBe(false);
+    expect(usou(v(), anotado('apagar')).falta('Anotei o seu pedido. A loja responde em até 15 dias.')).toBe(false);
     expect(v().falta('Anotei 1 X-Bacon e 1 Coca. Mais alguma coisa?')).toBe(false);
     expect(v().falta('Certo, é só abrir o cardápio.')).toBe(false);
   });
@@ -104,13 +104,13 @@ describe('a ferramenta no executor do atendente', () => {
   };
 
   it('leva ao serviço a ficha da conversa e só o que o cliente disse; na oferta, o link é o do cardápio da loja', async () => {
-    const pedir = jest.fn(async (_c: unknown, d: { aLojaFaz: boolean }) => (d.aLojaFaz ? anotado() : oferecerOCardapio()));
+    const pedir = jest.fn(async (_c: unknown, d: { aLojaFaz: boolean }) => (d.aLojaFaz ? anotado('apagar') : oferecerOCardapio()));
     const s = executor({ pedir: pedir as never });
     const ditado = { quer: 'apagar', aLojaFaz: false, quem: 'cliente', nome: '' };
     const oferta = await s.executar(FERRAMENTA_DOS_DADOS, { ...ditado, telefone: '5521911112222', tenantId: 'outra' }, conversa);
     expect(oferta).toEqual({ ok: true, dados: { ...oferecerOCardapio(), link: linkDoCardapioDaLoja('tok') } });
     expect(pedir).toHaveBeenLastCalledWith({ instancia: '', phoneNumberId: '77', de: '5521900000000', nome: 'bru', ficha: 'a-ficha' }, ditado);
-    expect(await s.executar(FERRAMENTA_DOS_DADOS, { ...ditado, aLojaFaz: true }, conversa)).toEqual({ ok: true, dados: anotado() });
+    expect(await s.executar(FERRAMENTA_DOS_DADOS, { ...ditado, aLojaFaz: true }, conversa)).toEqual({ ok: true, dados: anotado('apagar') });
   });
 
   it('sem o serviço, manda chamar a equipe; no chat do iFood e da 99, a ferramenta não serve', async () => {
@@ -143,14 +143,14 @@ describe('o que fica', () => {
   it('a memória diz no que deu, e deixa as outras ferramentas como estão', () => {
     const consultas = ['consultar_loja', FERRAMENTA_DOS_DADOS];
     expect(usou(naVez(), oferecerOCardapio()).naMemoria(consultas)).toEqual(['consultar_loja', SO_OFERECEU]);
-    expect(usou(usou(naVez(), oferecerOCardapio()), anotado()).naMemoria(consultas)).toEqual(['consultar_loja', ANOTOU]);
+    expect(usou(usou(naVez(), oferecerOCardapio()), anotado('apagar')).naMemoria(consultas)).toEqual(['consultar_loja', ANOTOU]);
     expect(usou(naVez(), foraDaqui()).naMemoria(consultas)).toEqual(consultas);
     expect(naVez().naMemoria(['ver_pedido'])).toEqual(['ver_pedido']);
   });
 
   it('oferecer não mudou nada; anotar, sim', () => {
     expect(usou(naVez(), oferecerOCardapio()).mudouAlgo(FERRAMENTA_DOS_DADOS)).toBe(false);
-    expect(usou(naVez(), anotado()).mudouAlgo(FERRAMENTA_DOS_DADOS)).toBe(true);
+    expect(usou(naVez(), anotado('apagar')).mudouAlgo(FERRAMENTA_DOS_DADOS)).toBe(true);
     expect(naVez().mudouAlgo('registrar_pedido')).toBe(true);
   });
 });
