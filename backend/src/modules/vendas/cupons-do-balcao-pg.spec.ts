@@ -114,8 +114,10 @@ descrever('os cupons do balcão (Postgres real)', () => {
     const l = await loja();
     const item = (venda: string, descricao: string) =>
       um(`insert into comanda_item (tenant_id, comanda_id, descricao, quantidade, preco_unitario, observacao) values ($1,$2,$3,2,27.5,'bem passado') returning id`, [l.t, venda, descricao]);
+    // A leitura ordena as escolhas pelo id, que é sorteado: com os dois já em ordem, o teste não depende da sorte.
+    const ids = [randomUUID(), randomUUID()].sort();
     const escolha = (itemId: string, tipo: string, nome: string) =>
-      q('insert into comanda_item_complemento (tenant_id, comanda_item_id, tipo, nome) values ($1,$2,$3,$4)', [l.t, itemId, tipo, nome]);
+      q('insert into comanda_item_complemento (id, tenant_id, comanda_item_id, tipo, nome) values ($1,$2,$3,$4,$5)', [ids.shift(), l.t, itemId, tipo, nome]);
 
     const daCasa = await l.venda(9, 'D');
     await l.pedido(daCasa, 'cardapio', 'entrega');
