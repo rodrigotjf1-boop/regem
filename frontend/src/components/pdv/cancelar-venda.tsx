@@ -11,12 +11,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialogo } from '@/components/ui/sobreposto';
+import { AvisoDoPix, useAvisoDoPix, type AvisoDoPix as DadosDoPix } from '@/components/delivery/aviso-do-pix';
 import type { MarcaDaPerda } from '@/components/delivery/itens-da-perda';
 import { DestinoDosInsumos } from './destino-dos-insumos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O CANCELAMENTO DE UMA VENDA FECHADA, o mesmo em Cupons e no "Buscar / cancelar cupom" do Balcão (pedido do dono, 26/12/2026: quem é
+// O CANCELAMENTO DE UMA VENDA FECHADA, o mesmo em Cupons, no "Buscar / cancelar cupom" do Balcão e em Delivery › Cupons (pedido do dono, 26/12/2026: quem é
 // da Execução precisa "pedir um cancelamento para alguém depois autorizar"):
 //  · quem cancela sozinho (presidente, gerente, ou o caixa com o cancelamento liberado): cancela, e responde ao pedido em aberto;
 //  · quem não cancela: PEDE, com o motivo — a venda continua valendo até alguém autorizar —, ou cancela na hora com a senha de quem
@@ -47,6 +48,8 @@ export function CancelarVenda({
   const [ocupado, setOcupado] = useState(false);
   const [comSenha, setComSenha] = useState(false);
   const [erro, setErro] = useState('');
+  // Paga no Pix online (a retirada e a entrega do cardápio): cancelar devolve o valor ao cliente, e a tela pergunta antes.
+  const pix = useAvisoDoPix({ valor: venda.voltaNoPix ?? null });
 
   useEffect(() => {
     const c = getCategoria();
@@ -161,6 +164,12 @@ export function CancelarVenda({
     </Button>
   );
   const oErro = erro && !comSenha && <p className="text-sm text-destructive" role="alert">{erro}</p>;
+  const noApp = venda.pagoNoApp && (
+    <p className="rounded-lg border border-warn/50 bg-warn/10 p-3 text-sm" role="note">
+      O pedido {venda.pagoNoApp} foi pago no aplicativo. Cancelar aqui tira a venda da loja, mas <b>não devolve o dinheiro ao cliente</b>: quem
+      devolve é o aplicativo.
+    </p>
+  );
 
   if (livre)
     return (
@@ -168,8 +177,10 @@ export function CancelarVenda({
         {pedidoEmAberto}
         {campoDoMotivo('Motivo do cancelamento (opcional)', emAberto ? 'Em branco: o motivo de quem pediu' : 'Ex.: pedido errado')}
         {destino}
+        {noApp}
+        <AvisoDoPix id={`${id}-pix`} m={pix} />
         {oErro}
-        <Button type="button" variant="destructive" className="w-full" disabled={ocupado} onClick={() => cancelar()}>
+        <Button type="button" variant="destructive" className="w-full" disabled={ocupado || !pix.liberado} onClick={() => cancelar()}>
           {ocupado ? 'Aguarde…' : emAberto ? 'Autorizar e cancelar a venda' : 'Cancelar venda (estornar)'}
         </Button>
         {recusar}
@@ -204,7 +215,7 @@ export function CancelarVenda({
       </Button>
       {recusar}
       {comSenha && (
-        <CancelarComSenha ocupado={ocupado} erro={erro} venda={venda} destino={destino} aoFechar={() => setComSenha(false)} aoCancelar={cancelar} />
+        <CancelarComSenha ocupado={ocupado} erro={erro} venda={venda} pix={pix} destino={<>{destino}{noApp}</>} aoFechar={() => setComSenha(false)} aoCancelar={cancelar} />
       )}
     </div>
   );
@@ -212,6 +223,7 @@ export function CancelarVenda({
 
 function CancelarComSenha({
   venda,
+  pix,
   destino,
   ocupado,
   erro,
@@ -219,6 +231,7 @@ function CancelarComSenha({
   aoCancelar,
 }: {
   venda: any;
+  pix: DadosDoPix;
   destino: React.ReactNode;
   ocupado: boolean;
   erro: string;
@@ -237,7 +250,7 @@ function CancelarComSenha({
       rodape={
         <>
           <Button type="button" variant="outline" onClick={aoFechar}>Voltar</Button>
-          <Button type="button" variant="destructive" disabled={ocupado || !senha.trim()} onClick={() => aoCancelar(senha)}>
+          <Button type="button" variant="destructive" disabled={ocupado || !senha.trim() || !pix.liberado} onClick={() => aoCancelar(senha)}>
             {ocupado ? 'Cancelando…' : 'Cancelar a venda'}
           </Button>
         </>
@@ -246,6 +259,7 @@ function CancelarComSenha({
       <div className="space-y-3 text-sm">
         <p>{nomeDaVenda(venda)}: a venda é cancelada e o caixa é estornado.</p>
         {destino}
+        <AvisoDoPix id={`${id}-pix`} m={pix} />
         <div className="space-y-1">
           <Label htmlFor={`${id}-senha`}>Senha de quem libera (presidente, gerente ou supervisão)</Label>
           <Input id={`${id}-senha`} {...campoSenha} value={senha} onChange={(e) => setSenha(e.target.value)} />

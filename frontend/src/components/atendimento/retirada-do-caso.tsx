@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-perda';
+import { AvisoDoPix, useAvisoDoPix } from '@/components/delivery/aviso-do-pix';
 import { MotivoDoCancelamento, useMotivoDoCancelamento } from '@/components/delivery/motivo-do-cancelamento';
 import { horaDaEspera, linhaDosAvisos, marcaDoCliente, situacaoDaEspera, type ClienteDaRetirada, type EsperaDaRetirada } from '@/lib/retirada-espera';
 import type { CasoDaFila } from '@/lib/atendimento';
@@ -169,6 +170,7 @@ function CancelarNaoBuscado({
   const [perda, setPerda] = useState<MarcaDaPerda[] | null>(null);
   const [erro, setErro] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const pix = useAvisoDoPix({ pedidoId: c.pedidoId });
   const { setPorQue } = motivo;
   useEffect(() => setPorQue('nao_buscou'), [setPorQue]); // o botão que abriu já diz o porquê
 
@@ -206,13 +208,14 @@ function CancelarNaoBuscado({
           <Button type="button" variant="outline" onClick={aoFechar} disabled={enviando}>
             Voltar
           </Button>
-          <Button type="button" variant="destructive" onClick={() => void confirmar()} disabled={enviando || !senha.trim()}>
+          <Button type="button" variant="destructive" onClick={() => void confirmar()} disabled={enviando || !senha.trim() || !pix.liberado}>
             Cancelar o pedido
           </Button>
         </>
       }
     >
       <div className="space-y-3 text-sm">
+        <AvisoDoPix id="caso-retirada-pix" m={pix} />
         <MotivoDoCancelamento id="caso-retirada-motivo" m={motivo} />
         <div className="space-y-1.5">
           <p className="font-semibold">O que aconteceu com os insumos deste pedido?</p>

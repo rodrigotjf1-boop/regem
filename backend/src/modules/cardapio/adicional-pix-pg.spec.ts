@@ -630,6 +630,17 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
   }
   const casosNormais = (pedidoId: string) => q(`select mensagem from atendimento_chamado where pedido_id = $1 and prioridade = 'normal'`, [pedidoId]);
 
+  it('a VENDA cancelada de um pedido já concluído devolve também o Pix do item novo (02/01/2027); a que vale, não', async () => {
+    for (const situacao of ['cancelada', 'fechada']) {
+      const { p, pix } = await adicionalParaEstornar();
+      await q(`update pedido_adicional_pix set situacao = 'aplicado', aplicado_em = now() where id = $1`, [pix.id]);
+      await q(`update pedido_externo set status = 'concluido' where id = $1`, [p.id]);
+      await q(`update comanda set status = $2 where id = (select comanda_id from pedido_externo where id = $1)`, [p.id, situacao]);
+      await adicional.volta();
+      expect((await pixDe(pix.id)).situacao).toBe(situacao === 'cancelada' ? 'estornado' : 'aplicado');
+    }
+  });
+
   // ── rodada 5 da auditoria do Financeiro (30/11/2026) ──
   it('FIN-R5-04: na última falha do adicional, a consulta mostra o Pix já devolvido — estornado com o valor, sem caso', async () => {
     const { p, pix } = await adicionalParaEstornar();

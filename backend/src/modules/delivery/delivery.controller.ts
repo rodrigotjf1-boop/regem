@@ -239,6 +239,14 @@ export class DeliveryController {
     return this.service.linhaDoTempo(user.tenantId, id);
   }
 
+  // O que o cancelamento deste pedido devolve ao cliente pelo Pix: o aviso antes de cancelar, nos casos do Atendimento (02/01/2027).
+  @Get('pedidos/:id/volta-no-pix')
+  @UseGuards(JwtAuthGuard, PermissoesGuard)
+  @RequirePerm('delivery')
+  voltaNoPix(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.service.voltaNoPixDoPedido(user.tenantId, id);
+  }
+
   // Aviso do painel: o que FALHOU ao enviar ao canal ou ao cliente nas últimas 24 h.
   @Get('envios/falhas')
   @UseGuards(JwtAuthGuard, PermissoesGuard)

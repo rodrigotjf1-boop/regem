@@ -131,6 +131,34 @@ describe('pedidos do dia — a linha de um pedido', () => {
     expect(linhaDoRelatorio(pedido({ status: 'pronto', entregadorId: null, total: 30, formaPagamento: 'pix' })).semEntregador).toBe(false);
   });
 
+  // Delivery › Cupons (02/01/2027): o que volta no Pix, e o concluído que teve a venda cancelada.
+  it('o pago no Pix do cardápio diz quanto volta ao cliente; sem "Ver valores em R$", só que volta', () => {
+    const noPix = linhaDoRelatorio(
+      pedido({ status: 'concluido', canal: 'cardapio', comandaId: 'c1', pago: true, total: '45.50', statusPagamento: 'aprovado', gatewayPaymentId: 'p', gatewayProvider: 'mercadopago' }),
+    );
+    expect(noPix).toMatchObject({ comandaId: 'c1', pagoNoPix: true, voltaNoPix: 45.5, canceladoEm: null, motivoCancelamento: null });
+    expect(pedidoSemValores(noPix)).toMatchObject({ pagoNoPix: true, voltaNoPix: null });
+    expect(linhaDoRelatorio(pedido({ status: 'concluido', canal: 'ifood', pago: true, total: 30 }))).toMatchObject({ pagoNoPix: false, voltaNoPix: null });
+  });
+
+  it('o concluído com a VENDA cancelada é um cancelado, com a hora e o motivo da venda, e nada mais a devolver', () => {
+    const quando = new Date('2026-12-07T23:30:00Z');
+    const devolvido = linhaDoRelatorio(
+      pedido({
+        status: 'concluido', canal: 'cardapio', pago: true, total: 45.5, statusPagamento: 'aprovado', gatewayPaymentId: 'p', gatewayProvider: 'mercadopago',
+        vendaStatus: 'cancelada', vendaCanceladaEm: quando, vendaMotivo: ' Veio errado ',
+      }),
+      [],
+      true,
+    );
+    expect(devolvido).toMatchObject({
+      situacao: 'cancelado', canceladoEm: quando.toISOString(), motivoCancelamento: 'Veio errado', pagoNoPix: false, voltaNoPix: null, finalizouSozinho: false, recebidoEm: null,
+    });
+    expect(linhaDoRelatorio(pedido({ status: 'concluido', vendaStatus: 'fechada', total: 30 })).situacao).toBe('finalizado');
+    const cancelado = linhaDoRelatorio(pedido({ status: 'cancelado', canceladoEm: quando, motivoCancelamento: 'Cliente desistiu', total: 30 }));
+    expect(cancelado).toMatchObject({ situacao: 'cancelado', canceladoEm: quando.toISOString(), motivoCancelamento: 'Cliente desistiu' });
+  });
+
   // Pedido do dono (25/12/2026): o que saiu de graça não tem forma nenhuma, e finaliza sozinho como o pago.
   it('sem custo: nenhuma forma, a marca e o "finaliza sozinho" 30 minutos depois de entregue', () => {
     const deGraca = (x: Record<string, unknown> = {}) =>

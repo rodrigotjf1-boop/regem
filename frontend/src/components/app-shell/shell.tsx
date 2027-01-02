@@ -141,6 +141,8 @@ const NAV: NavNode[] = [
     label: 'Delivery', icon: Bike,
     children: [
       { href: '/delivery', label: 'Painel', icon: Bike, perm: 'delivery' },
+      // As vendas das entregas, para consultar e cancelar (pedido do dono, 02/01/2027); as do balcão estão em PDV · Balcão › Cupons.
+      { href: '/delivery/cupons', label: 'Cupons', icon: ReceiptText, perm: 'delivery' },
       { href: '/delivery/mapa', label: 'Mapa ao vivo', icon: MapPin, perm: 'delivery' },
       { href: '/delivery/entregadores', label: 'Entregadores', icon: Bike, perm: 'delivery' },
       // Os pedidos do dia e do turno e as entregas por entregador (AE-15, protótipo `regem-acerto-entregador.html`): estava

@@ -6,8 +6,10 @@ import { toast } from '@/lib/toast';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { nomeDaVenda, qualAbrir, type CupomDoBalcao } from '@/lib/cupons-do-balcao';
 import { AvisoPedidoDelivery } from './aviso-pedido-delivery';
 import { CancelarVenda } from './cancelar-venda';
+import { LinhaDoCupom } from './linha-do-cupom';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -15,15 +17,18 @@ const brl = (n: number) =>
 
 // Busca um cupom pela SENHA e permite cancelar (com estorno). Alterar um cupom
 // já fechado = cancelar + refazer (decisão de projeto: edita só enquanto aberto).
+// Mais de uma venda com a senha digitada: a tela mostra todas e a pessoa escolhe (pedido do dono, 02/01/2027).
 export function BuscarCupom() {
   const [aberto, setAberto] = useState(false);
   const [senha, setSenha] = useState('');
+  const [achados, setAchados] = useState<CupomDoBalcao[]>([]);
   const [cupom, setCupom] = useState<any>(null);
   const [busy, setBusy] = useState(false);
 
   function fechar() {
     setAberto(false);
     setSenha('');
+    setAchados([]);
     setCupom(null);
   }
 
@@ -38,9 +43,13 @@ export function BuscarCupom() {
   async function buscar() {
     if (!senha.trim()) return;
     setBusy(true);
+    setAchados([]);
     setCupom(null);
     try {
-      setCupom(await api.buscarCupomSenha(senha.trim()));
+      const lista = await api.buscarCuponsSenha(senha.trim());
+      const abrir = qualAbrir(lista);
+      if (abrir) setCupom(await api.vendasCupom(abrir));
+      setAchados(lista);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Cupom não encontrado');
     } finally {
@@ -64,7 +73,7 @@ export function BuscarCupom() {
 
             <div className="flex gap-2">
               <Input
-                inputMode="numeric"
+                aria-label="Senha do cupom"
                 value={senha}
                 onChange={(e) => setSenha(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') buscar(); }}
@@ -74,10 +83,24 @@ export function BuscarCupom() {
               <Button type="button" onClick={buscar} disabled={busy}>{busy ? '…' : 'Buscar'}</Button>
             </div>
 
+            {!cupom && achados.length > 1 && (
+              <div className="mt-4 space-y-2">
+                <p className="text-sm font-medium">{achados.length} vendas com essa senha. Qual é?</p>
+                {achados.map((c) => (
+                  <LinhaDoCupom key={c.id} cupom={c} aoAbrir={(id) => void reler(id)} />
+                ))}
+              </div>
+            )}
+
             {cupom && (
               <div className="mt-4">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-sm">Senha {cupom.senha ?? '—'}</span>
+                {achados.length > 1 && (
+                  <Button type="button" variant="outline" size="sm" className="mb-3" onClick={() => setCupom(null)}>
+                    ‹ Ver as {achados.length} vendas com essa senha
+                  </Button>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 break-words text-sm font-semibold">{nomeDaVenda(cupom)}</span>
                   <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${cupom.status === 'cancelada' ? 'bg-destructive/10 text-destructive' : 'bg-ok/10 text-ok'}`}>
                     {cupom.status}
                   </span>

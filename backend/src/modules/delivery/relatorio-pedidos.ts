@@ -7,6 +7,7 @@ import { rotuloDoCanal } from '../../common/via-do-pedido';
 import { textoNaVia } from '../../common/texto-na-via';
 import { dataNoFuso, horaNoFuso } from '../../common/data';
 import { centavosPrePagos, pagoOuSemCusto, pedidoSemCusto } from './valor-na-porta';
+import { voltaNoPix } from './volta-no-pix';
 import {
   comandaDoAcerto,
   finalizaSozinhoEm,
@@ -189,19 +190,30 @@ export interface PedidoDoRelatorio {
   finalizaSozinhoEm: string | null;
   /** Finalizado pela rotina do pago entregue (a auditoria `finalizou_sozinho`). */
   finalizouSozinho: boolean;
+  /** A venda do pedido: Delivery › Cupons cancela por ela o pedido já finalizado (02/01/2027). */
+  comandaId: string | null;
+  /** Cancelar devolve dinheiro ao cliente pelo Pix? E quanto (nulo sem "Ver valores em R$"). */
+  pagoNoPix: boolean;
+  voltaNoPix: number | null;
+  /** Quando e por que foi cancelado. */
+  canceladoEm: string | null;
+  motivoCancelamento: string | null;
 }
 
 /**
- * A linha de um pedido lido do banco (as colunas do Drizzle). `divisao`: as formas do pagamento dividido que o recebimento gravou
+ * A linha de um pedido lido do banco (as colunas do Drizzle, mais `vendaStatus`, `vendaCanceladaEm` e `vendaMotivo`, da comanda). O
+ * pedido concluído com a VENDA cancelada (a devolução depois da entrega) é um cancelado: saiu do faturamento e não entra na soma. `divisao`: as formas do pagamento dividido que o recebimento gravou
  * (`pedido_externo_pagamento`); `finalizouSozinho`: a auditoria disse que foi a rotina. Nunca leva o código de entrega do cliente.
  */
 export function linhaDoRelatorio(p: any, divisao: { forma: unknown; valor: unknown }[] = [], finalizouSozinho = false): PedidoDoRelatorio {
   const status = String(p?.status ?? '');
-  const situacao = situacaoDoPedido(status);
+  const devolvido = status === 'concluido' && p?.vendaStatus === 'cancelada';
+  const situacao = devolvido ? 'cancelado' : situacaoDoPedido(status);
   const entregaDoCanal = modoEntrega(p ?? {}) === 'logistica_canal' ? nomeDoCanal(p?.canal) : null;
   const entregadorId = p?.entregadorId ? String(p.entregadorId) : null;
   const saiu = status === 'despachado' || status === 'entregue' || status === 'concluido';
   const partes = partesDoPedido(p, divisao);
+  const volta = situacao === 'cancelado' ? null : voltaNoPix(p);
   return {
     pedidoId: String(p?.id ?? ''),
     numero: p?.numero != null ? Number(p.numero) : null,
@@ -221,9 +233,14 @@ export function linhaDoRelatorio(p: any, divisao: { forma: unknown; valor: unkno
     partes,
     total: reais(Math.max(0, cent(p?.total))),
     detalheOnline: partes.some((x) => x.grupo === 'online') ? detalheDoPagoOnline(p) : null,
-    recebidoEm: status === 'concluido' && p?.caixaSessaoId ? iso(p?.concluidoEm) : null,
+    recebidoEm: situacao === 'finalizado' && p?.caixaSessaoId ? iso(p?.concluidoEm) : null,
     finalizaSozinhoEm: status === 'entregue' && pagoOuSemCusto(p) ? finalizaSozinhoEm(p?.entregueEm) : null,
-    finalizouSozinho: status === 'concluido' && finalizouSozinho,
+    finalizouSozinho: situacao === 'finalizado' && finalizouSozinho,
+    comandaId: p?.comandaId ? String(p.comandaId) : null,
+    pagoNoPix: volta != null,
+    voltaNoPix: volta,
+    canceladoEm: situacao === 'cancelado' ? iso(devolvido ? p?.vendaCanceladaEm : p?.canceladoEm) : null,
+    motivoCancelamento: situacao === 'cancelado' ? String((devolvido ? p?.vendaMotivo : p?.motivoCancelamento) ?? '').trim() || null : null,
   };
 }
 
@@ -302,7 +319,7 @@ export interface SomaNaResposta {
  * turno em dinheiro é a conta que a contagem cega do caixa de entregas guarda de quem fecha o caixa.
  */
 export function pedidoSemValores(p: PedidoDoRelatorio): PedidoNaResposta {
-  return { ...p, total: null, partes: p.partes.map((x) => ({ ...x, valor: null, trocoPara: null })) };
+  return { ...p, total: null, voltaNoPix: null, partes: p.partes.map((x) => ({ ...x, valor: null, trocoPara: null })) };
 }
 
 /** A soma sem "Ver valores em R$": quantos pedidos em cada forma e no total, sem o valor. */

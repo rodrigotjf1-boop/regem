@@ -1,4 +1,5 @@
 import { somarDias } from '../../common/data';
+import { diaDeTrabalho, VIRADA_DO_DIA } from '../../common/expediente';
 import { diaMes, diferencaEmReais, variacaoPct } from './mister-agente.regras';
 
 // AS ANÁLISES DE VENDA DO MISTER (versão 7, V7e; `docs/plano-mister.md` § "Versão 7"; protótipo `mockups/regem-mister-v7.html`,
@@ -16,8 +17,8 @@ export type FocoDaAnalise = (typeof FOCOS_DA_ANALISE)[number];
 
 /** O período mais longo de uma análise de semana ou de perdas, em dias. */
 export const MAX_DIAS_DA_ANALISE = 92;
-/** O dia de trabalho vira às 06:00: a venda da 01:00 de sábado é da noite de sexta (a mesma régua das regras do Mister). */
-export const VIRADA_DO_DIA = 6;
+/** O dia de trabalho vira às 06:00: a venda da 01:00 de sábado é da noite de sexta. A régua mora em `common/expediente.ts`. */
+export { diaDeTrabalho, VIRADA_DO_DIA };
 /** Semanas olhadas no pico de um dia da semana: o padrão, o mínimo e o máximo. */
 export const SEMANAS_DO_PICO = { padrao: 4, minimo: 2, maximo: 8 } as const;
 /** Menos que isto não é padrão: a análise mostra o número e diz que ainda é pouco para concluir. */
@@ -196,8 +197,6 @@ export function analiseDaSemana(o: EntradaDaSemana) {
 
 // ───────────────────────────── o pico ─────────────────────────────
 
-/** O dia de trabalho de uma venda: até as 05:59, ainda é a noite do dia anterior. */
-export const diaDeTrabalho = (dia: string, hora: number): string => (hora < VIRADA_DO_DIA ? somarDias(dia, -1) : dia);
 /** A posição da hora no dia de trabalho: 06h = 0 … 23h = 17, 00h = 18 … 05h = 23. */
 export const posicaoDaHora = (h: number): number => (h - VIRADA_DO_DIA + 24) % 24;
 

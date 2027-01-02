@@ -215,6 +215,12 @@ export interface PedidoDoRelatorio {
   recebidoEm: string | null;
   finalizaSozinhoEm: string | null;
   finalizouSozinho: boolean;
+  /** A venda do pedido, e o que volta ao cliente pelo Pix se ela for cancelada (Delivery › Cupons, 02/01/2027). */
+  comandaId?: string | null;
+  pagoNoPix?: boolean;
+  voltaNoPix?: number | null;
+  canceladoEm?: string | null;
+  motivoCancelamento?: string | null;
 }
 
 export interface TurnoDeEntrega {
@@ -490,7 +496,7 @@ const ETAPA_NA_LOJA: Record<string, string> = { novo: 'em análise', confirmado:
 export type TomDaSituacao = 'neutro' | 'info' | 'aviso' | 'ok' | 'critico';
 
 /** A situação na linha: "Na loja · pronto", "Entregue · finaliza sozinho às 22:14", "Finalizado · recebido 21:10"… */
-export function situacaoNaLinha(p: Pick<PedidoDoRelatorio, 'situacao' | 'status' | 'recebidoEm' | 'finalizaSozinhoEm' | 'finalizouSozinho'>): {
+export function situacaoNaLinha(p: Pick<PedidoDoRelatorio, 'situacao' | 'status' | 'recebidoEm' | 'finalizaSozinhoEm' | 'finalizouSozinho' | 'canceladoEm'>): {
   texto: string;
   tom: TomDaSituacao;
 } {
@@ -511,7 +517,7 @@ export function situacaoNaLinha(p: Pick<PedidoDoRelatorio, 'situacao' | 'status'
       if (p.finalizouSozinho) return { texto: 'Finalizado sozinho · 30 min depois de entregue', tom: 'ok' };
       return { texto: 'Finalizado', tom: 'ok' };
     case 'cancelado':
-      return { texto: 'Cancelado', tom: 'critico' };
+      return { texto: p.canceladoEm ? `Cancelado · ${horaNaLoja(p.canceladoEm)}` : 'Cancelado', tom: 'critico' };
   }
 }
 

@@ -207,12 +207,16 @@ export class AdicionalPixService {
    */
   async volta(): Promise<{ aplicados: number; vencidos: number; estornados: number; falhas: number }> {
     const conta = { aplicados: 0, vencidos: 0, estornados: 0, falhas: 0 };
-    // O pedido cancelado devolve o Pix do adicional que entrou (o do pedido, a mig 372 devolve).
+    // O pedido cancelado devolve o Pix do adicional que entrou (o do pedido, a mig 372 devolve) — também a venda cancelada de um
+    // pedido já concluído (02/01/2027: o pedido segue "concluído", quem diz é a venda), dentro do prazo do Pix.
     await this.db.execute(sql`
       update pedido_adicional_pix a
          set situacao = 'estornar', erro = 'o pedido foi cancelado', atualizado_em = clock_timestamp()
         from pedido_externo pe
-       where pe.id = a.pedido_id and pe.status = 'cancelado' and a.situacao in ('aplicado', 'pago', 'pedido_a_loja')`);
+       where pe.id = a.pedido_id and a.situacao in ('aplicado', 'pago', 'pedido_a_loja')
+         and (pe.status = 'cancelado'
+              or (pe.status = 'concluido' and a.criado_em > now() - make_interval(days => ${PRAZO_DEVOLUCAO_PIX_DIAS})
+                  and exists (select 1 from comanda c where c.id = pe.comanda_id and c.tenant_id = pe.tenant_id and c.status = 'cancelada')))`);
 
     // FIN-R6-01 (rodada 6 do Financeiro): a consulta que FALHA não fica na frente. Antes, 30 Pix de uma loja com o gateway fora
     // do ar voltavam no topo a cada volta (nada mudava na linha) e o vencido PAGO de outra loja nunca chegava à vez — passava da

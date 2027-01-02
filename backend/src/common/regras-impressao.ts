@@ -21,15 +21,19 @@ import { grupoDoCanal } from './grupo-do-canal';
 //                 PDV que entregou ou cobrou (PDV › Balcão › Retirada / Encomendas) e a via completa da produção espera o KDS
 //                 do balcão que imprime ao avançar (`completaDaRetiradaEsperaOKds`). Com ela, a lista não é usada.
 //  • entregador — comanda do entregador: as mesmas do delivery (padrão, decisão 2A) ou a sua lista.
-//  • caixa_delivery — o papel do CAIXA DO DELIVERY: o comprovante do cancelamento de pedido de entrega, o fechamento do turno e o
-//                 acerto do entregador. Pedido do dono (22/12/2026): "via que cancela no pdv delivery e de fechamento no pdv
+//  • cancelamento_delivery — o COMPROVANTE DO CANCELAMENTO de pedido de entrega (pedido do dono, 02/01/2027: "muitos
+//                 cancelamentos no delivery nao saiu comprovante na impressora"): onde sai a via do delivery, uma via em cada
+//                 impressora (o padrão), ou a sua lista. Até 02/01/2027 ele ia na lista do "Caixa do delivery", que a loja pôs no
+//                 balcão por causa do fechamento: quem cancelava no delivery não via o papel. Sem a lista dele e sem a da via do
+//                 delivery, continua na do "Caixa do delivery" (`enfileirarViaCliente`), e sem ela, no caminho de sempre.
+//  • caixa_delivery — o papel do CAIXA DO DELIVERY: o fechamento do turno, o acerto do entregador e a lista dos pedidos de
+//                 entrega. Pedido do dono (22/12/2026): "via que cancela no pdv delivery e de fechamento no pdv
 //                 delivery saia no pdv atendimento 1". O caixa do delivery não tem terminal
 //                 (é da empresa) e os perfis do comprovante valem também para o balcão — por isso um documento próprio. Sem a
 //                 lista, o caminho de sempre (as impressoras do perfil → a do PC que pediu → as de cupom), nunca "não imprime".
 //                 A regra MORA NA LINHA DA REDE (revisão de 22/12/2026, achado 1): o caixa do delivery é um só por empresa e
 //                 nasce sem loja; a tela de uma loja gravava na linha DELA e o fechamento (loja nula) lia a da rede — a escolha
 //                 valia no cancelamento e não no fechamento. Agora lê-se (`lojaDaRegra`) e grava-se (`setConfig`) só na rede.
-//                 O cancelamento só é deste documento no pedido de ENTREGA (`documentoDoCancelamento`, achado 2).
 //  • sangria_delivery — a SANGRIA e o SUPRIMENTO do caixa do delivery (pedido do dono, 26/12/2026: "a sangria feita no atendimento
 //                 delivery está saindo agora nos pdvs atendimento balcão"; ERR-2023). Quem tira o dinheiro da gaveta está no
 //                 delivery e guarda o papel ali: sai onde sai a via do delivery, uma via em cada impressora — nunca na lista do
@@ -39,7 +43,7 @@ import { grupoDoCanal } from './grupo-do-canal';
 // A reimpressão NÃO passa por aqui: sai num lugar só (ERR-247).
 
 /** Os documentos que a tela "Onde cada documento sai" mostra e grava. */
-export type DocumentoImpressao = 'balcao' | 'delivery' | 'retirada' | 'entregador' | 'caixa_delivery';
+export type DocumentoImpressao = 'balcao' | 'delivery' | 'retirada' | 'entregador' | 'cancelamento_delivery' | 'caixa_delivery';
 /** O que se manda imprimir: os da tela e o interno, que segue a regra de outro. */
 export type DocumentoParaImprimir = DocumentoImpressao | 'sangria_delivery';
 export type AlvoDaRegra = { id: string; vias: number };
@@ -49,6 +53,7 @@ export type RegrasDeImpressao = {
   // `naEntrega` só existe ligado (a regra de antes, sem a chave, continua igual — o formato guardado não muda).
   retirada?: { mesmasDoDelivery: boolean; impressoras: AlvoDaRegra[]; naEntrega?: true };
   entregador?: { mesmasDoDelivery: boolean; impressoras: AlvoDaRegra[] };
+  cancelamento_delivery?: { mesmasDoDelivery: boolean; impressoras: AlvoDaRegra[] };
   caixa_delivery?: { impressoras: AlvoDaRegra[] };
 };
 
@@ -90,6 +95,8 @@ export function normalizarRegras(bruto: unknown): RegrasDeImpressao {
     };
   const e = objeto(r.entregador);
   if (e) saida.entregador = { mesmasDoDelivery: e.mesmasDoDelivery !== false, impressoras: lista(e.impressoras) };
+  const canc = objeto(r.cancelamento_delivery);
+  if (canc) saida.cancelamento_delivery = { mesmasDoDelivery: canc.mesmasDoDelivery !== false, impressoras: lista(canc.impressoras) };
   const cx = objeto(r.caixa_delivery);
   if (cx) saida.caixa_delivery = { impressoras: lista(cx.impressoras) };
   return saida;
@@ -108,6 +115,7 @@ export async function conferirRegras(db: any, tenantId: string, bruto: unknown):
         ...(regras.delivery?.impressoras ?? []),
         ...(regras.retirada?.impressoras ?? []),
         ...(regras.entregador?.impressoras ?? []),
+        ...(regras.cancelamento_delivery?.impressoras ?? []),
         ...(regras.caixa_delivery?.impressoras ?? []),
       ].map((a) => a.id),
     ),
@@ -146,15 +154,15 @@ export function comOCaixaDaRede(daLinha: unknown, daRede: unknown): Record<strin
 }
 
 /**
- * O documento do comprovante do cancelamento de um pedido de canal (achado 2 da revisão de 22/12/2026): só o pedido de ENTREGA é
- * do caixa do delivery. A retirada, a encomenda para retirar e o consumo no local são cobrados no caixa do BALCÃO (o aceite já os
+ * O documento do comprovante do cancelamento de um pedido de canal (achado 2 da revisão de 22/12/2026): só o pedido de ENTREGA sai
+ * como "Cancelamento do delivery". A retirada, a encomenda para retirar e o consumo no local são cobrados no caixa do BALCÃO (o aceite já os
  * manda à produção do balcão) e a tela PDV · Balcão › Retirada cancela por esta mesma rota; o totem também é do balcão. Esses
  * seguem o caminho de antes (o perfil do cancelamento → o PC que cancelou → as de cupom).
  */
 export function documentoDoCancelamento(ped: { tipo?: string | null; canal?: string | null }): DocumentoImpressao | undefined {
   const tipo = String(ped?.tipo ?? '').trim().toLowerCase() || 'entrega'; // a coluna nasce 'entrega' (o `tipoDoPedido` também)
   if (grupoDoCanal(String(ped?.canal ?? '').trim()) === 'totem') return undefined; // 'totem' e 'gogem' — a régua da via
-  return tipo === 'entrega' ? 'caixa_delivery' : undefined;
+  return tipo === 'entrega' ? 'cancelamento_delivery' : undefined;
 }
 
 /**
@@ -189,8 +197,12 @@ export function alvosDoDocumento(regras: RegrasDeImpressao, documento: Documento
   if (documento === 'delivery') return regras.delivery?.impressoras.length ? regras.delivery.impressoras : null;
   // O caixa do delivery tem a lista dele, sem herdar a do delivery: a via do pedido e o papel do caixa saem em lugares diferentes.
   if (documento === 'caixa_delivery') return regras.caixa_delivery?.impressoras.length ? regras.caixa_delivery.impressoras : null;
-  // A sangria e o suprimento do delivery: nas impressoras da via do delivery, uma via (as vias da regra são as do pedido).
-  if (documento === 'sangria_delivery') return regras.delivery?.impressoras.length ? regras.delivery.impressoras.map((a) => ({ id: a.id, vias: 1 })) : null;
+  // O comprovante do cancelamento com a lista dele.
+  const canc = documento === 'cancelamento_delivery' ? regras.cancelamento_delivery : undefined;
+  if (canc && !canc.mesmasDoDelivery && canc.impressoras.length) return canc.impressoras;
+  // Ele sem a lista, a sangria e o suprimento do delivery: nas impressoras da via do delivery, uma via (as vias da regra são as do pedido).
+  if (documento === 'cancelamento_delivery' || documento === 'sangria_delivery')
+    return regras.delivery?.impressoras.length ? regras.delivery.impressoras.map((a) => ({ id: a.id, vias: 1 })) : null;
   const b = regras.balcao;
   if (!b) return null;
   const todos = lista([...(b.pdv && impressoraDoPdv ? [{ id: impressoraDoPdv, vias: b.pdvVias }] : []), ...b.impressoras]);

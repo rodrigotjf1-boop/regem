@@ -1147,6 +1147,28 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
       expect(x.entregadores.map((e) => e.nome)).toEqual(['Carlos', 'Jonas']);
     });
 
+    it('a venda cancelada de um pedido já concluído conta como cancelado e sai da soma (02/01/2027)', async () => {
+      const dia = '2026-10-05';
+      const ids: string[] = [];
+      for (const [i, situacao] of (['cancelada', 'fechada'] as const).entries()) {
+        const { id } = await pedido(T, { unidade: U, status: 'concluido', pago: true, forma: 'pix', total: 30, numero: 900 + i, criadoEm: `${dia}T22:0${i}:00Z` });
+        const [c] = await q(
+          `insert into comanda (tenant_id, unidade_id, status, total, cancelada_em, motivo_cancelamento)
+           values ($1,$2,$3,30, case when $3 = 'cancelada' then now() end, case when $3 = 'cancelada' then 'Veio errado' end) returning id::text as id`,
+          [T, U, situacao],
+        );
+        await q(`update pedido_externo set comanda_id = $2 where id = $1`, [id, c.id]);
+        ids.push(id);
+      }
+      const x = await acerto.relatorioPedidos(T, U, consulta({ dia }), true);
+      expect(x.pedidos.map((p) => [p.pedidoId, p.situacao, p.motivoCancelamento])).toEqual([
+        [ids[1], 'finalizado', null],
+        [ids[0], 'cancelado', 'Veio errado'],
+      ]);
+      expect(x.contagem).toMatchObject({ todos: 2, finalizado: 1, cancelado: 1 });
+      expect(x.soma.total).toEqual({ pedidos: 1, valor: 30 });
+    });
+
     it('os filtros valem para o dia inteiro, antes da página; com um entregador, o que ele tem em aberto com a loja', async () => {
       const doCarlos = await acerto.relatorioPedidos(T, U, consulta({ entregador: CARLOS }), true);
       expect(ids(doCarlos)).toEqual([r.r4, r.r1]);

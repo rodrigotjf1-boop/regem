@@ -81,7 +81,7 @@ function Itens({ pedido: p }: { pedido: PedidoDoCaso }) {
         <ul>
           {p.itens.map((it, i) => {
             // O nosso cardápio põe as escolhas no fim do nome; a peça só as separa quando sabe que elas existem.
-            const { nome, escolhas } = itemComEscolhas({ descricao: it.descricao, complementos: it.complementos, opcaoIds: it.temOpcoes ? ['sim'] : undefined });
+            const { nome, escolhas } = itemComEscolhas({ descricao: it.descricao, quantidade: it.quantidade, complementos: it.complementos, opcaoIds: it.temOpcoes ? ['sim'] : undefined });
             return (
               <li key={`${i}-${it.descricao}`} className="flex min-w-0 items-baseline justify-between gap-4 py-1.5">
                 <div className="min-w-0">

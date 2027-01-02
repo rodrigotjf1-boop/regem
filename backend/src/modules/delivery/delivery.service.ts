@@ -34,6 +34,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_TOTEM } from '../../common/senha-origem';
 import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { MENSAGEM_PRAZO_DO_PIX, pagoNoPixOnline, podeCancelarPagoNoPix } from '../../common/prazo-estorno-pix';
+import { voltaNoPix } from './volta-no-pix';
 import { textoDasEscolhas } from '../../common/adicionais';
 import { serieDaSenha } from './serie-da-senha';
 import { consumoDoPedido, consumoNoTotem, senhaImpressaNoTotem } from './pedido-do-totem';
@@ -88,7 +89,7 @@ import {
   SENHA_SEM_CODIGO_INVALIDA,
 } from './codigo-na-conclusao';
 import { sqlEsperaOPagamentoOnline } from './deve-materializar';
-import { FUSO_SQL } from '../../common/fuso-sql';
+import { INICIO_DO_EXPEDIENTE_SQL } from '../../common/expediente';
 import {
   MINUTOS_PARA_FINALIZAR_O_PAGO,
   aReceberNoDespacho,
@@ -105,7 +106,7 @@ import {
   comOCaixaDaRede,
   conferirRegras,
   documentoDoCancelamento,
-  DocumentoImpressao,
+  type DocumentoImpressao,
   lerAcrescimo,
   lojaDaRegra,
   regrasDaLoja,
@@ -210,7 +211,7 @@ import {
 import { documentoDaVia, pedeDocumentoNaVia } from './documento-da-via';
 import { blocoDaVia, lerAjusteDoPacote } from './pacote-da-via';
 import { dadosDaViaDoDelivery, valorInformado } from './via-do-delivery';
-import { canalNaVia, codigoDoCanal, tipoDoPedido } from '../../common/via-do-pedido';
+import { canalNaVia, codigoDoCanal, rotuloDoCanal, tipoDoPedido } from '../../common/via-do-pedido';
 import { emSaoPaulo, inicioDoPreparo, preparoDoTipo, quandoDoAgendado } from '../../common/pedido-agendado';
 import {
   ajusteRepetidoDaLoja,
@@ -771,6 +772,7 @@ export class DeliveryService {
       const r = await this.desfazerVendaDoCancelado(tenantId, row, row.motivoCancelamento ?? `Cancelado pelo ${canal}`);
       if (r === 'falhou') throw new ServiceUnavailableException(`O pedido ${row.displayId ?? row.id} foi cancelado, mas a venda ainda não foi desfeita. Tente de novo.`);
       if (r === 'sem_venda') return 'ignorado';
+      await this.comprovanteSemPainel(tenantId, row.id);
       this.events?.emit?.('pedido.cancelado', { tenantId, pedidoId: row.id });
       this.logger.warn(`reflexo ${canal} ${externalId.slice(0, 8)} → cancelado: a venda que tinha ficado de pé foi desfeita na repetição`);
       return 'aplicado';
@@ -872,6 +874,7 @@ export class DeliveryService {
       // nuvem, o resgate da nuvem também desfaz o que sobrar (`CloudFallbackProcessor`, como o servidor da loja faz).
       if (desfeito === 'falhou')
         throw new ServiceUnavailableException(`O pedido ${upd.displayId ?? upd.id} foi cancelado, mas a venda ainda não foi desfeita. Tente de novo.`);
+      if (desfeito === 'desfeita') await this.comprovanteSemPainel(tenantId, upd.id);
     }
     // Na conclusão, a baixa do estoque já entrou junto com o status (acima). O DINHEIRO não se concilia aqui (ERR-2110): o canal não
     // sabe se a loja recebeu, e o lançamento posto pela nuvem no caixa aberto não chegava ao fechamento do servidor da loja. O que
@@ -932,6 +935,7 @@ export class DeliveryService {
     const motivo = ped.motivoCancelamento || `Cancelado pelo ${ped.canal ?? 'canal'}`;
     const r = await this.desfazerVendaDoCancelado(tenantId, ped, motivo);
     if (r !== 'desfeita') return r;
+    await this.comprovanteSemPainel(tenantId, ped.id);
     await this.estornarBeneficiosDoCancelado(tenantId, ped);
     this.events?.emit?.('pedido.cancelado', { tenantId, pedidoId: ped.id }); // sai do roteiro do entregador (ERR-338)
     return r;
@@ -1608,8 +1612,9 @@ export class DeliveryService {
    *  · a trava é a LINHA da empresa (`for no key update`, nunca advisory lock — V10): serializa só os números da mesma empresa
    *    e não segura nenhuma gravação com chave estrangeira para ela (essas pedem `for key share`, compatível);
    *  · a ordem é trava → máximo + 1 → gravação, e a trava solta no commit;
-   *  · o "hoje" é o dia da OPERAÇÃO no relógio do banco (`now()` da transação = o `criado_em` que a gravação vai ter), como
-   *    intervalo desde a meia-noite (V46; a mesma régua de `producao_pedido`), nunca o fuso da sessão.
+   *  · o "dia" é o EXPEDIENTE da operação, das 6h às 6h (`common/expediente.ts`), no relógio do banco (`now()` da transação = o
+   *    `criado_em` que a gravação vai ter) e nunca no fuso da sessão (V46; a mesma régua de `producao_pedido`). Até 02/01/2027 virava
+   *    à meia-noite, e o número é a senha do delivery: o nº 1 das 00:05 saía com o nº 1 das 18h ainda na rua (pedido do dono).
    * Sem índice único (empresa, dia, número): a produção já tem 107 grupos repetidos e corrigir número de venda antiga não cabe.
    */
   private async reservarNumeroDoDia(tx: any, tenantId: string): Promise<number> {
@@ -1617,7 +1622,7 @@ export class DeliveryService {
     const nq: any = await tx.execute(sql`
       select coalesce(max(numero), 0) + 1 as n from pedido_externo
        where tenant_id = ${tenantId}::uuid
-         and criado_em >= (((now() at time zone ${FUSO_SQL})::date)::timestamp at time zone ${FUSO_SQL})`);
+         and criado_em >= ${INICIO_DO_EXPEDIENTE_SQL}`);
     return Number((nq.rows ?? nq)[0].n) || 1;
   }
 
@@ -2129,6 +2134,8 @@ export class DeliveryService {
       formaPagamentoLabel: normalizarFormaPagamento(r.formaPagamento, r.raw).label,
       // Com que forma ele paga na porta: a janela de receber abre nela (ERR-2061).
       naPorta: formasNaPorta(r),
+      // Quanto volta ao cliente pelo Pix se a loja cancelar agora: o aviso do cancelamento (pedido do dono, 02/01/2027).
+      voltaNoPix: voltaNoPix(r),
       // O desconto em linhas com o nome de cada uma ("Desconto plano fidelidade" separado do cupom), prontas para a gaveta e a conferência.
       descontoLinhas: linhasDeDesconto(r),
     }));
@@ -2141,6 +2148,11 @@ export class DeliveryService {
       .where(and(eq(pedidoExterno.id, id), eq(pedidoExterno.tenantId, tenantId)));
     if (!p) throw new NotFoundException('Pedido externo não encontrado');
     return p;
+  }
+
+  /** O que o cancelamento deste pedido devolve ao cliente pelo Pix — para a tela que só tem o id dele (os casos do Atendimento). */
+  async voltaNoPixDoPedido(tenantId: string, id: string): Promise<{ voltaNoPix: number | null }> {
+    return { voltaNoPix: voltaNoPix(await this.carregar(tenantId, id)) };
   }
 
   // ===== Linha do tempo do pedido (mig 305) =====
@@ -3915,7 +3927,14 @@ export class DeliveryService {
   private async imprimirComprovanteCancelamento(
     tenantId: string,
     ped: any,
-    d: { motivo?: string; atorId: string | null; autorizadoPor: string; reaproveitado: boolean | null; terminalId: string | null },
+    d: {
+      motivo?: string;
+      atorId: string | null;
+      autorizadoPor?: string;
+      reaproveitado: boolean | null;
+      terminalId: string | null;
+      documento?: DocumentoImpressao;
+    },
   ): Promise<{ enfileirados: number; aviso: string | null }> {
     try {
       const [venda] = ped.comandaId
@@ -3949,14 +3968,40 @@ export class DeliveryService {
           totalGeral: valorInformado(ped.valorPagoCliente ?? ped.total) ?? undefined,
         },
         ped.comandaId ?? null,
-        // O papel do caixa do delivery (pedido do dono, 22/12/2026): a lista de "Onde cada documento sai" vem antes do perfil e do
-        // PC; sem ela, como sempre. Só o pedido de ENTREGA (`documentoDoCancelamento`, achado 2 da revisão de 22/12/2026): a
+        // "Cancelamento do delivery" em "Onde cada documento sai" (pedido do dono, 02/01/2027): onde sai a via do delivery, ou a lista
+        // dele, antes do perfil e do PC. Só o pedido de ENTREGA (`documentoDoCancelamento`, achado 2 da revisão de 22/12/2026): a
         // retirada, o consumo no local e o totem são do caixa do balcão (PDV · Balcão › Retirada cancela por aqui) — como antes.
-        { documento: documentoDoCancelamento(ped) },
+        { documento: d.documento ?? documentoDoCancelamento(ped) },
       );
     } catch (e: any) {
       this.logger.warn(`pedido ${ped.id}: o comprovante do cancelamento não saiu (${e?.message ?? e})`);
       return { enfileirados: 0, aviso: 'O comprovante do cancelamento não foi impresso.' };
+    }
+  }
+
+  /**
+   * O COMPROVANTE DO CANCELAMENTO FEITO SEM O PAINEL (pedido do dono, 02/01/2027: "muitos cancelamentos no delivery nao saiu
+   * comprovante na impressora"): o canal cancelou, o cliente cancelou pelo WhatsApp ou o sistema. Até então só o cancelamento do
+   * painel imprimia. Quem chama é o lado (nuvem ou servidor da loja) que DESFEZ a venda — um só, pela trava da comanda —, e por isso
+   * o papel sai uma vez. O pedido que nunca virou venda (o Pix que venceu) não tem o que avisar: nada tinha saído dele. Não há PC
+   * que pediu: na retirada também vale a lista do "Cancelamento do delivery". O totem tem o caminho dele. Nunca lança.
+   */
+  private async comprovanteSemPainel(tenantId: string, pedidoId: string): Promise<void> {
+    try {
+      const [ped] = await this.db.select().from(pedidoExterno).where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, pedidoId)));
+      if (!ped || grupoDoCanal(String(ped.canal ?? '').trim()) === 'totem') return;
+      const gravado = ped.motivoCancelamento ?? '';
+      const r = await this.imprimirComprovanteCancelamento(tenantId, ped, {
+        // O motivo que o próprio Regem gravou com o nome interno do canal sai com o nome que a loja conhece.
+        motivo: !gravado || gravado === `Cancelado pelo ${ped.canal}` ? `Cancelado pelo ${rotuloDoCanal(ped.canal)}` : gravado,
+        atorId: null,
+        reaproveitado: null,
+        terminalId: null,
+        documento: 'cancelamento_delivery',
+      });
+      if (r?.aviso) this.logger.warn(`pedido ${pedidoId} cancelado sem o painel: ${r.aviso}`);
+    } catch (e: any) {
+      this.logger.warn(`pedido ${pedidoId}: o comprovante do cancelamento sem o painel não saiu (${e?.message ?? e})`);
     }
   }
 
@@ -4268,7 +4313,7 @@ export class DeliveryService {
       return linhas;
     });
     if (!row) return { ok: false };
-    await this.desfazerVendaDoCancelado(tenantId, row, motivo);
+    if ((await this.desfazerVendaDoCancelado(tenantId, row, motivo)) === 'desfeita') await this.comprovanteSemPainel(tenantId, row.id);
     void this.flash.flashPedidos([row.id]); // push imediato → a nuvem reflete o cancelamento
     void this.dispararWebhook(tenantId, row);
     await this.estornarBeneficiosDoCancelado(tenantId, row);
@@ -5903,20 +5948,7 @@ export class DeliveryService {
   async itensComanda(tenantId: string, id: string) {
     const ped = await this.carregar(tenantId, id);
     if (!ped.comandaId) return [];
-    return this.db
-      .select({
-        id: comandaItem.id,
-        descricao: comandaItem.descricao,
-        quantidade: comandaItem.quantidade,
-        precoUnitario: comandaItem.precoUnitario,
-      })
-      .from(comandaItem)
-      .where(
-        and(
-          eq(comandaItem.tenantId, tenantId),
-          eq(comandaItem.comandaId, ped.comandaId),
-        ),
-      );
+    return this.vendas.itensDoPedidoNaTela(tenantId, ped.comandaId);
   }
 
   /**

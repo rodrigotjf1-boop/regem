@@ -28,9 +28,9 @@ export type MotivoEscolhido = { motivo: string; naoRetirou: boolean };
  * O estado do motivo, para o diálogo que cancela. Depois do segundo prazo, "O cliente não veio buscar" já vem marcado. `aberto`: a
  * leitura do cliente só é feita com o cancelamento na tela (o detalhe do pedido abre antes dele).
  */
-export function useMotivoDoCancelamento(p: any, aberto = true) {
+export function useMotivoDoCancelamento(p: any, aberto = true, detalheInicial = '') {
   const cabe = cabeNaoBuscou(p);
-  const [detalhe, setDetalhe] = useState('');
+  const [detalhe, setDetalhe] = useState(detalheInicial);
   const [escolhido, setEscolhido] = useState<PorQue | null>(null); // o que a pessoa tocou; vazio = o sugerido
   const [lido, setLido] = useState<{ espera: EsperaDaRetirada | null; cliente: ClienteDaRetirada | null } | null>(null);
   const [falhou, setFalhou] = useState(false);

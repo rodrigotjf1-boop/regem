@@ -350,6 +350,8 @@ try {
     assert.deepEqual(docsDe(componente, /export type Documento = ([^;]*);/, 'onde-cada-documento.tsx'), daPagina);
     assert.ok(daPagina.includes('caixa_delivery'));
     assert.match(componente, /id: 'caixa_delivery',\s*rotulo: 'Caixa do delivery',/);
+    assert.ok(daPagina.includes('cancelamento_delivery')); // 02/01/2027: o comprovante do cancelamento tem a linha dele
+    assert.match(componente, /id: 'cancelamento_delivery',\s*rotulo: 'Cancelamento do delivery',/);
   });
   let regrasDoServidor = null;
   try {

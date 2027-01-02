@@ -24,6 +24,7 @@
   --bg:#0D1822; --card:#132330; --ink:#E6ECF2; --ink-2:#A3B3C2; --line:#24384A; --line-2:#2F465A; --gold-ink:#E8A845;
   --navy:#0A1822; --navy-2:#A3B3C2; --ok:#4CC49E; --ok-bg:#11302A; --warn:#EFC264; --warn-bg:#33290F; --crit:#F08A80; --crit-bg:#3A1B19; color-scheme:dark}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.5}
 button,select,input{font:inherit}
 button{cursor:pointer}
@@ -154,7 +155,7 @@ p{margin:0}
       <div class="cab"><b>Onde cada documento sai</b><span>Loja · servidor da loja</span></div>
       <div class="corpo">
         <table class="regras">
-          <caption>7 documentos · as impressoras de cupom da sua loja</caption>
+          <caption>8 documentos · as impressoras de cupom da sua loja</caption>
           <thead><tr><th scope="col">Documento</th><th scope="col">Quando sai</th><th scope="col">Sai em</th></tr></thead>
           <tbody>
             <tr>
@@ -197,9 +198,18 @@ p{margin:0}
               </td>
             </tr>
             <tr>
+              <!-- Pedido do dono (02/01/2027): "muitos cancelamentos no delivery não saiu comprovante na impressora". O comprovante ia
+                   com o papel do caixa, para a impressora do PDV de atendimento; agora tem a linha dele e sai onde sai a via do pedido. -->
+              <td class="doc" data-r="Documento">Cancelamento do delivery<small>O comprovante do pedido cancelado, também quando quem cancela é o cliente ou o aplicativo</small></td>
+              <td data-r="Quando sai">Ao cancelar um pedido que já tinha sido aceito</td>
+              <td data-r="Sai em">
+                <label class="mesma"><input type="checkbox" id="cancelamento-mesma" checked> Nas mesmas da via do delivery</label><div class="multi" id="m-cancelamento_delivery" role="group" aria-label="Cancelamento do delivery sai em" hidden></div>
+              </td>
+            </tr>
+            <tr>
               <!-- Pedido do dono (22/12/2026): o papel do caixa do delivery numa impressora escolhida (ex.: a do PDV de atendimento). -->
-              <td class="doc" data-r="Documento">Caixa do delivery<small>Cancelamento, fechamento do turno, o acerto do entregador e a lista dos pedidos. A sangria e o suprimento saem onde sai a via do delivery (pedido do dono, 26/12/2026)</small></td>
-              <td data-r="Quando sai">Ao cancelar, fechar o turno, receber do entregador e imprimir a lista</td>
+              <td class="doc" data-r="Documento">Caixa do delivery<small>Fechamento do turno, o acerto do entregador e a lista dos pedidos. A sangria e o suprimento saem onde sai a via do delivery (pedido do dono, 26/12/2026)</small></td>
+              <td data-r="Quando sai">Ao fechar o turno, receber do entregador e imprimir a lista</td>
               <td data-r="Sai em">
                 <div class="multi" id="m-caixa_delivery" role="group" aria-label="Caixa do delivery sai em"></div>
                 <p class="falta" id="falta-caixa_delivery" hidden><span class="pill aviso">Ainda não escolhida: como hoje — na impressora do PC que pediu, ou nas de cupom</span></p>
@@ -233,6 +243,7 @@ p{margin:0}
         <button type="button" data-caso="reimp-producao" aria-pressed="false">Reimprimir a produção na Caixa delivery</button>
         <button type="button" data-caso="pdv1" aria-pressed="false">Venda no PDV1</button>
         <button type="button" data-caso="entregador" aria-pressed="false">Cupom do entregador</button>
+        <button type="button" data-caso="cancelar" aria-pressed="false">Cancelar um pedido do delivery</button>
         <button type="button" data-caso="caixa" aria-pressed="false">Fechar o caixa do delivery</button>
       </div>
       <div class="trajeto" id="trajeto" aria-live="polite"></div>
@@ -382,6 +393,7 @@ p{margin:0}
     delivery: { 'Caixa delivery': { on: true, vias: 1 }, 'Caixa Regem': { on: true, vias: 1 } },
     retirada: { 'Caixa delivery': { on: false, vias: 1 }, 'Caixa Regem': { on: true, vias: 1 } },
     entregador: { 'Caixa delivery': { on: true, vias: 1 }, 'Caixa Regem': { on: false, vias: 1 } },
+    cancelamento_delivery: { 'Caixa delivery': { on: true, vias: 1 }, 'Caixa Regem': { on: false, vias: 1 } },
     caixa_delivery: { 'Caixa delivery': { on: false, vias: 1 }, 'Caixa Regem': { on: false, vias: 1 } },
   };
   let caso = 'ifood';
@@ -408,6 +420,8 @@ p{margin:0}
   function desenhar() {
     const mesma = $('#entregador-mesma').checked;
     $('#m-entregador').hidden = mesma;
+    const cancelamentoMesma = $('#cancelamento-mesma').checked;
+    $('#m-cancelamento_delivery').hidden = cancelamentoMesma;
     const retiradaMesma = $('#retirada-mesma').checked;
     $('#m-retirada').hidden = retiradaMesma;
     // "Quando sai" (24/12/2026): na entrega, a lista fica guardada e escondida — sai no PDV que entrega ou cobra.
@@ -460,7 +474,12 @@ p{margin:0}
     } else if (caso === 'caixa') {
       titulo = 'Fechar o turno do caixa do delivery (no PC "Pdv delivery") → comprovante do fechamento';
       onde = caixaDelivery.length ? caixaDelivery : [{ chave: PDV['Pdv delivery'], vias: 1 }];
-      antes = 'Hoje: a impressora do PC que pediu (ou as de cupom, se ele não tem). O cancelamento, o acerto do entregador e a lista dos pedidos seguem a mesma escolha; a sangria e o suprimento saem onde sai a via do delivery.';
+      antes = 'Hoje: a impressora do PC que pediu (ou as de cupom, se ele não tem). O acerto do entregador e a lista dos pedidos seguem a mesma escolha; a sangria e o suprimento saem onde sai a via do delivery.';
+    } else if (caso === 'cancelar') {
+      titulo = 'Pedido do delivery cancelado (pela loja, pelo cliente ou pelo aplicativo) → comprovante do cancelamento';
+      const lista = cancelamentoMesma ? delivery.map((m) => ({ ...m, vias: 1 })) : marcadas('cancelamento_delivery');
+      onde = lista.length ? lista : caixaDelivery.length ? caixaDelivery : todas;
+      antes = 'Antes: seguia a linha “Caixa do delivery”, e o cancelado pelo cliente ou pelo aplicativo não imprimia nada. Uma via em cada impressora.';
     } else {
       titulo = 'Cupom do entregador';
       const lista = mesma ? delivery : marcadas('entregador');
@@ -482,10 +501,11 @@ p{margin:0}
     desenhar();
   }));
   $('#entregador-mesma').addEventListener('change', desenhar);
+  $('#cancelamento-mesma').addEventListener('change', desenhar);
   $('#retirada-mesma').addEventListener('change', desenhar);
   $('#retirada-chegada').addEventListener('change', desenhar);
   $('#retirada-entrega').addEventListener('change', desenhar);
-  ['balcao', 'delivery', 'retirada', 'entregador', 'caixa_delivery'].forEach(montar);
+  ['balcao', 'delivery', 'retirada', 'entregador', 'cancelamento_delivery', 'caixa_delivery'].forEach(montar);
   desenhar();
 
   // Pareamento em três passos

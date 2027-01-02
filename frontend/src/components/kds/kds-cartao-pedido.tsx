@@ -230,7 +230,7 @@ export function KdsCartaoPedido({
             // Pedido alterado (mig 362): o item que entrou leva NOVO; o que saiu fica riscado com TIRAR até o "Visto".
             const tirar = it.status === 'removido' && !cancelado;
             const novo = it.status === 'novo';
-            const comp = linhasDasEscolhas(it.complementosTexto);
+            const comp = linhasDasEscolhas(it.complementosTexto, it.quantidade);
             const chave = String(it.id ?? `${ix}:${it.descricao ?? ''}`);
             const feito = marcados.has(chave);
             const qtd = Number(it.quantidade);

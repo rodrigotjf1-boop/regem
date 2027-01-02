@@ -138,6 +138,7 @@ descrever('a senha não repete entre a nuvem e o servidor da loja (Postgres)', (
       [tenant, unidade, senha, prefixo],
     );
   const proxima = (unidade: string, prefixo = PREFIXO_DELIVERY) => servico.proximaSenha(db, tenant, unidade, prefixo);
+  const COMECO_DO_EXPEDIENTE = `((((now() at time zone 'America/Sao_Paulo') - interval '6 hours')::date + time '06:00') at time zone 'America/Sao_Paulo')`;
 
   beforeAll(async () => {
     tenant = (await pool.query(`insert into empresa (nome) values ('Teste senha entre lados') returning id`)).rows[0].id;
@@ -168,7 +169,8 @@ descrever('a senha não repete entre a nuvem e o servidor da loja (Postgres)', (
   it('não contam: o dia anterior (período diário), outra origem, outra loja', async () => {
     const u = await loja();
     const outra = await loja();
-    await cartaoDoOutroLado(u, 300, PREFIXO_DELIVERY, `now() - interval '25 hours'`);
+    // Um minuto antes de o expediente de agora começar (6h da manhã): é do expediente anterior.
+    await cartaoDoOutroLado(u, 300, PREFIXO_DELIVERY, `${COMECO_DO_EXPEDIENTE} - interval '1 minute'`);
     await cartaoDoOutroLado(u, 90, PREFIXO_BALCAO);
     await cartaoDoOutroLado(outra, 70);
     expect(await proxima(u)).toBe(1);
@@ -184,6 +186,30 @@ descrever('a senha não repete entre a nuvem e o servidor da loja (Postgres)', (
     );
     await cartaoDoOutroLado(u, 5);
     expect(await proxima(u)).toBe(6);
+  }, 60000);
+
+  // Pedido do dono (02/01/2027): a senha virava à meia-noite, no meio do turno.
+  it('o que foi usado antes da meia-noite conta de madrugada: o começo do período é às 6h, não às 0h', async () => {
+    const u = await loja();
+    await cartaoDoOutroLado(u, 84, PREFIXO_DELIVERY, `${COMECO_DO_EXPEDIENTE} + interval '1 second'`);
+    expect(await proxima(u)).toBe(85);
+  }, 60000);
+
+  it('o contador que a versão de antes zerou depois da meia-noite ("amanhã") volta ao expediente de agora e segue a contagem', async () => {
+    const u = await loja();
+    expect(await proxima(u)).toBe(1);
+    await pool.query(
+      `update senha_contador set valor = 9, ultimo_reset = ((now() at time zone 'America/Sao_Paulo') - interval '6 hours')::date + 1
+        where tenant_id = $1 and unidade_id = $2 and prefixo = $3`,
+      [tenant, u, PREFIXO_DELIVERY],
+    );
+    expect(await proxima(u)).toBe(10);
+    const r = await pool.query(
+      `select ultimo_reset = ((now() at time zone 'America/Sao_Paulo') - interval '6 hours')::date as no_expediente
+         from senha_contador where tenant_id = $1 and unidade_id = $2 and prefixo = $3`,
+      [tenant, u, PREFIXO_DELIVERY],
+    );
+    expect(r.rows[0].no_expediente).toBe(true);
   }, 60000);
 
   it("período 'nunca': conta o que o outro lado usou nos últimos dois dias, não o de antes", async () => {

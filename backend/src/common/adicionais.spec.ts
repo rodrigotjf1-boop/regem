@@ -12,6 +12,7 @@ import {
   rotuloDaEscolha,
   separarEscolhas,
   textoDasEscolhas,
+  textoDasEscolhasNoItem,
   vezesPorOpcao,
 } from './adicionais';
 
@@ -185,6 +186,17 @@ describe('adicionais — repetição e texto das escolhas', () => {
       expect(linhasDasEscolhas('Batata grande · 2x Coca-Cola · Sem gelo')).toEqual(['+ Batata grande', '+ 2x Coca-Cola', 'Sem gelo']);
       expect(linhasDasEscolhas(null)).toEqual([]);
       expect(linhasDasEscolhas('')).toEqual([]);
+    });
+
+    // Pedido do dono (02/01/2027): "2x X-Salada" com "+ blend 150gr" não dizia se era um em cada lanche ou um só.
+    it('o item com mais de uma unidade diz quantos são ao todo e quantos vão em cada uma', () => {
+      expect(linhasDasEscolhas('+ blend 150gr · sem Cebola', 2)).toEqual(['+ 2x blend 150gr (1 em cada)', 'sem Cebola (nos 2)']);
+      expect(linhasDasEscolhas('2x Bacon · - Picles', '3')).toEqual(['+ 6x Bacon (2 em cada)', '- Picles (nos 3)']);
+      expect(textoDasEscolhasNoItem('+ 2x Bacon · sem Cebola', 2)).toBe('+ 4x Bacon (2 em cada) · sem Cebola (nos 2)');
+    });
+    it('um só, por peso, sem quantidade ou o aviso de conferir: fica como está', () => {
+      for (const q of [1, 0.5, 1.5, 0, null, undefined, 'x']) expect(linhasDasEscolhas('+ 2x Bacon · sem Cebola', q)).toEqual(['+ 2x Bacon', 'sem Cebola']);
+      expect(linhasDasEscolhas(`${PREFIXO_CONFERIR}Queijo A ou Molho B`, 2)).toEqual([`+ ${PREFIXO_CONFERIR}Queijo A ou Molho B`]);
     });
   });
 

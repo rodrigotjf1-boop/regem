@@ -2,7 +2,8 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { comanda } from '../../db/schema';
 import { condUnidadeOuRede } from '../../common/filtro-unidade';
-import { pedidoDeliveryEmAndamento } from './pedido-delivery-da-venda';
+import { origemDaVenda } from './cupons-do-balcao';
+import { ondeCancelar, pedidoDeliveryEmAndamento } from './pedido-delivery-da-venda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -34,6 +35,8 @@ export type PedidoDeCancelamento = {
   motivo: string | null;
   porId: string | null;
   porNome: string | null;
+  /** "Balcão", "Mesa 3", "Retirada", "Delivery": quem autoriza sabe de onde é a venda. */
+  origem: ReturnType<typeof origemDaVenda>;
 };
 
 /** Os pedidos em aberto da loja, o mais antigo primeiro. */
@@ -41,13 +44,16 @@ export async function pedidosDeCancelamento(db: any, tenantId: string, unidadeId
   const r: any = await db.execute(sql`
     select c.id, c.senha, c.senha_prefixo as "senhaPrefixo", c.mesa, c.total, c.forma, c.fechada_em as "fechadaEm",
            c.cancelamento_pedido_em as "pedidoEm", c.cancelamento_pedido_motivo as motivo,
-           c.cancelamento_pedido_por_id as "porId", col.nome as "porNome"
+           c.cancelamento_pedido_por_id as "porId", col.nome as "porNome",
+           (select x.tipo from pedido_externo x
+             where x.tenant_id = c.tenant_id and x.comanda_id = c.id and x.canal not in ('totem', 'gogem')
+             order by x.criado_em desc limit 1) as tipo_do_pedido
       from comanda c
       left join colaborador col on col.id = c.cancelamento_pedido_por_id and col.tenant_id = c.tenant_id
      where c.tenant_id = ${tenantId} and c.status = 'fechada' and c.cancelamento_pedido_em is not null
        ${unidadeId ? sql`and (c.unidade_id = ${unidadeId}::uuid or c.unidade_id is null)` : sql``}
      order by c.cancelamento_pedido_em, c.id`);
-  return (r.rows ?? r) as PedidoDeCancelamento[];
+  return ((r.rows ?? r) as any[]).map(({ tipo_do_pedido, ...c }) => ({ ...c, origem: origemDaVenda(c, tipo_do_pedido) }));
 }
 
 /**
@@ -68,7 +74,7 @@ export async function pedirCancelamento(
     throw new ConflictException({
       code: 'PEDIDO_DE_DELIVERY',
       pedidoId: ped.id,
-      message: `Esta venda é do pedido de delivery ${ped.rotulo}, que ainda está em andamento. Cancele em Delivery › Painel (botão CANCELAR).`,
+      message: `Esta venda é do pedido de delivery ${ped.rotulo}, que ainda está em andamento. Cancele em ${ondeCancelar(ped)}.`,
     });
   const [novo] = await db
     .update(comanda)

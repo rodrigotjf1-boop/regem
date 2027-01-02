@@ -3,6 +3,7 @@
 // que sai daqui. Conferido por `scripts/check-kds.mjs` (npm run check:kds).
 
 import { dataHoraNaLoja, hojeNaLoja } from './hoje-na-loja';
+import { linhasDasEscolhas, SEPARADOR_ESCOLHAS } from './escolha-no-item';
 import { ehPausaDoPagamento } from './pausa-do-pagamento';
 import { rotuloSenha, senhaCasa } from './senha';
 
@@ -602,16 +603,10 @@ export function rotuloDaEstacao(e: { nome: string; estado: string; desde?: strin
 /**
  * Os complementos do item UM POR LINHA no cartão (L3: "sem cebola" e "+ bacon" cada um na sua linha, na cor da tinta). A
  * MESMA regra da via impressa (`linhasDasEscolhas`, em backend/src/common/adicionais.ts — o check:kds confere os mesmos
- * exemplos): o texto vem separado por " · "; o que chega sem sinal (canal) ganha o "+".
+ * exemplos): o texto vem separado por " · "; o que chega sem sinal (canal) ganha o "+"; e o item com mais de uma unidade diz
+ * quantos são ao todo e quantos vão em cada uma (`escolha-no-item.ts`).
  */
-export const SEPARADOR_ESCOLHAS = ' · ';
-export function linhasDasEscolhas(texto: string | null | undefined): string[] {
-  return String(texto ?? '')
-    .split(SEPARADOR_ESCOLHAS)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((s) => (/^(\+|-|sem\b)/i.test(s) ? s : `+ ${s}`));
-}
+export { linhasDasEscolhas, SEPARADOR_ESCOLHAS };
 
 // Pedido ALTERADO (mig 362): o item tirado (riscado, "Tirar", até o "Visto") não se produz; o novo leva "Novo".
 export const itemTirado = (it: any) => it?.status === 'removido';
