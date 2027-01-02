@@ -62,6 +62,10 @@ export type { FimDaPergunta } from './mister-laco';
 
 const mascarar = (t: string) => (t.length > 4 ? `***${t.slice(-4)}` : '***');
 
+/** A loja aberta no aplicativo, pelo nome, se a pessoa ainda a vê. */
+export const lojaNoBloco = (e: Pick<EscopoDoMister, 'lojas'>, aberta: string | null): string | null =>
+  aberta === 'todas' ? (e.lojas.length > 1 ? 'todas' : null) : (e.lojas.find((l) => l.id === aberta)?.nome ?? null);
+
 /**
  * Rodada 7, MIS-E-07 (ERR-656): a memória das últimas trocas pelo acesso de AGORA. Com a sessão com PIN pendente, nenhuma (o que
  * foi dito antes pode ter valores e nomes, que esperam o PIN); sem "ver valores" (perdeu a permissão), o R$ das trocas antigas
@@ -252,7 +256,8 @@ export class MisterAgenteService implements OnModuleInit {
     const ultima = lote[lote.length - 1];
     const naTela = ultima.origem === 'tela';
     // Na tela, o acesso é o de quem está logado (ela já entrou com a senha): a sessão com PIN é só da conversa do WhatsApp.
-    const lerEscopo = () => (naTela ? this.ferramentas.escopoDaTela(ultima.tenantId, ultima.colaboradorId) : this.ferramentas.escopo(ultima.tenantId, ultima.colaboradorId, ultima.telefone));
+    // No aplicativo do Mister ela entrou pelo WhatsApp: a régua é a de lá.
+    const lerEscopo = () => (naTela && !ultima.doApp ? this.ferramentas.escopoDaTela(ultima.tenantId, ultima.colaboradorId) : this.ferramentas.escopo(ultima.tenantId, ultima.colaboradorId, ultima.telefone));
     const pergunta = juntarPerguntas(lote.map((p) => p.pergunta));
     // Quem conta que alguém se machucou lê o 192 e onde abrir a ficha, mesmo quando a IA não responde.
     const semAIa = (frase: string): string => acidenteSemAIa(falaDaPessoa(pergunta), frase);
@@ -299,7 +304,8 @@ export class MisterAgenteService implements OnModuleInit {
         ? []
         : (await this.fila.citadas(escopo, ultima.telefone, lote.map((p) => p.cita))).map((c) => ({ ...c, texto: escopo.verValores ? c.texto : semValoresNoTexto(c.texto) }));
       if (citadas.length) this.logger.log(`mister: ${mascarar(ultima.telefone)} respondeu citando ${citadas.length} mensagem(ns) do Mister`);
-      const fim = await this.responder(escopo, memoria, pergunta, { citadas, naTela });
+      const noApp = ultima.doApp ? { loja: lojaNoBloco(escopo, await this.fila.lojaDoApp(ultima.id)) } : null;
+      const fim = await this.responder(escopo, memoria, pergunta, { citadas, naTela, noApp });
       await pararDigitando();
       // ERR-647 (rodada 7, MIS-A-02, B-03, B-04): a volta da IA leva até ~2 min — o acesso conferido no começo pode ter caído no
       // meio (desligou, "Perdi o celular", rebaixado, módulo, chave geral, a sessão com PIN venceu). Confere de novo ANTES de
@@ -492,7 +498,7 @@ export class MisterAgenteService implements OnModuleInit {
     escopo: EscopoDoMister,
     memoria: TrocaDaMemoria[],
     pergunta: string,
-    opcoes: { recurso?: string; citadas?: ReadonlyArray<{ quando: string; texto: string }>; naTela?: boolean } = {},
+    opcoes: { recurso?: string; citadas?: ReadonlyArray<{ quando: string; texto: string }>; naTela?: boolean; noApp?: { loja: string | null } | null } = {},
   ): Promise<
     FimDaPergunta & {
       propostas: PropostaPendente[];
@@ -558,6 +564,7 @@ export class MisterAgenteService implements OnModuleInit {
         conversa: blocoDaConversa({
           ...this.ferramentas.conversa(escopo, await this.diasDaLoja(escopo)),
           naTela: opcoes.naTela === true,
+          ...(opcoes.noApp ? { noApp: opcoes.noApp } : {}),
           ...jeito,
           ...(await this.memoriaDaConversa(escopo)),
           ...andamento,

@@ -263,6 +263,8 @@ export type Desfecho =
   | 'enviar_digitado'
   /** Fase 3 dos agentes: o Mister estava parado. Sem resposta, e a mensagem não é respondida depois. */
   | 'mister_parado'
+  /** O aplicativo do Mister (mig 674): a frase do link da entrada. O código saiu aqui, e a mensagem não é pergunta. */
+  | 'codigo_do_app'
   /** O leitor de fotos estava parado: nada foi lido. `foto_parada_avisada` é gravado quando ele volta e a pessoa é avisada. */
   | 'foto_parada'
   | 'calado'
@@ -365,6 +367,12 @@ export class MisterEntradaService {
       }
     }
     return false;
+  }
+
+  /** A entrada no aplicativo do Mister: manda o código que esperava a pessoa escrever. Devolve se a mensagem era só para isto. */
+  private entradaNoApp: ((telefone: string, texto: string) => Promise<boolean>) | null = null;
+  registrarEntradaNoApp(tratar: (telefone: string, texto: string) => Promise<boolean>): void {
+    this.entradaNoApp = tratar;
   }
 
   constructor(
@@ -551,6 +559,15 @@ export class MisterEntradaService {
       // desligado), e não a de quem nunca ligou.
       await this.responder(tel, { texto: textoDoTelefoneDesligado(vez[0]?.motivo) });
       return { desfecho: 'fixa' };
+    }
+
+    // O código para entrar no aplicativo que esperava a pessoa escrever sai agora, também com o Mister parado: não é ele falando.
+    if (this.entradaNoApp && !e.botaoId && !e.codigoDoModelo) {
+      const soOCodigo = await this.entradaNoApp(tel, texto).catch((err: any) => {
+        this.logger.error(`mister: o código do aplicativo para ${mascarar(tel)} não foi tratado — ${err?.message ?? err}`, err?.stack);
+        return false;
+      });
+      if (soOCodigo) return { desfecho: 'codigo_do_app', tenantId: vinculos.length === 1 ? vinculos[0].tenantId : null };
     }
 
     // O Mister PARADO (fase 3 dos agentes): ele não responde, não age e não diz que está parado. Quem trata o toque só enxerga

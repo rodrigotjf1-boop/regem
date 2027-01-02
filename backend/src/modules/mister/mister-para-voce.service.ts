@@ -167,7 +167,7 @@ export class MisterParaVoceService {
   ) {}
 
   async escopo(user: AuthUser): Promise<EscopoDoMister> {
-    const e = await this.ferramentas.escopoDaTela(user.tenantId, user.colaboradorId);
+    const e = await this.ferramentas.escopoDeQuemEntrou(user);
     if (!e) throw new ForbiddenException('Só gerente ou presidente fala com o Mister.');
     return e;
   }

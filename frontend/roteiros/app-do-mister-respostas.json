@@ -1,0 +1,6 @@
+{
+"celulares · presidente": {"ativo":true,"celulares":[{"id":"00000000-0000-4000-8000-000000000001","colaboradorId":"00000000-0000-4000-8000-000000000002","nome":"Galaxy de teste","sistema":"android","desde":"2027-01-02T15:01:09.987Z","usadoEm":"2027-01-02T15:01:10.026Z"},{"id":"00000000-0000-4000-8000-000000000003","colaboradorId":"00000000-0000-4000-8000-000000000004","nome":"Galaxy de teste","sistema":"android","desde":"2027-01-02T15:01:09.928Z","usadoEm":"2027-01-02T15:01:10.016Z"}]},
+"celulares · sem o aplicativo": {"ativo":false,"celulares":[]},
+"console · liberou": {"empresa":{"id":"00000000-0000-4000-8000-000000000005","nome":"Empresa hpjsohallm","liberado":true,"liberadoEm":"2027-01-02T15:01:10.249Z","por":"Pessoa da DMS","pessoas":0,"celulares":0,"naSemana":0}},
+"console · pelo nome": {"ligado":true,"busca":"Empresa hpjsohallm","empresas":[{"id":"00000000-0000-4000-8000-000000000005","nome":"Empresa hpjsohallm","liberado":true,"liberadoEm":"2027-01-02T15:01:10.249Z","por":"Pessoa da DMS","pessoas":1,"celulares":1,"naSemana":1}],"noMaximo":50,"denuncias":[{"id":"00000000-0000-4000-8000-000000000006","empresa":"Empresa hpjsohallm","motivo":"o número está errado","em":"2027-01-02T15:01:10.320Z"},{"id":"00000000-0000-4000-8000-000000000007","empresa":"Empresa vtgnthzaxu","motivo":"o número está errado","em":"2027-01-02T15:01:09.760Z"}]}
+}

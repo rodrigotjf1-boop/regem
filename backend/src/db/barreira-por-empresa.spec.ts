@@ -27,6 +27,7 @@ const semComentario = (t: string) => t.replace(/--[^\n]*/g, '');
  * Arquivo novo aqui: confirme por onde ele roda. No pedido de uma loja, a leitura vai por `foraDaEmpresa` — senão, erro 42501.
  */
 const FECHADAS: Record<string, string[]> = {
+  app_mister_codigo: ['modules/mister/app/app-mister-entrada.service.ts'],
   atendente_avaliacao: ['modules/atendente/avaliacao/avaliacao-do-atendente.service.ts'],
   cadastro_pendente: ['auth/auth.service.ts'],
   csp_relato: ['modules/relato-da-tela/relato-da-tela.service.ts'],

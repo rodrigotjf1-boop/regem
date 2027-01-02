@@ -23,6 +23,16 @@
 > inclusive o marcado "depois do `.exe` 1.30.26" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1990 vai marcado "**depois do `.exe` 1.30.27**".
 
+- **O aplicativo do Mister, primeira versão: Android (App F1 do `docs/plano-app-mister.md`; mig 674, só nuvem; 02/01/2027) — depois do `.exe` 1.30.27; NÃO PEDE A LOJA.**
+  **Precisa, no serviço da nuvem:** `APP_DO_MISTER=1`, e a empresa liberada em Console › App do Mister (só a Diretoria). **Com a chave desligada, nada muda:** as rotas
+  do aplicativo não respondem, e Mister › Pessoas e o Resumo ficam como sempre. O servidor da loja não tem nada disto (rotas e tabelas só da nuvem).
+  **Opcional:** pedir o modelo `mister_codigo_do_app` em Console › Mister › Modelos de mensagem. Sem ele, quem não falou com o Mister nas últimas 24 horas recebe o código
+  depois de mandar a frase que o próprio aplicativo deixa pronta no WhatsApp.
+  **APK "Mister" 1.0.0+1** (`app-mister/`, pacote `com.dmsregem.regem_mister`): gerado a pedido do dono ("pode iniciar o apk do mister") para o teste na loja dele, com a
+  assinatura de teste do Android. sha256 `607481b9b5ca53b488a4275805866c8fa20b01d70546e91ce503294ac77570ab`, 50,6 MB, em `OneDrive\Documentos\Regem - app do Mister\`.
+  245 testes do aplicativo passando (as telas em três larguras, com a letra até 200%, e as respostas gravadas do servidor); **falta provar num celular de verdade** a chave
+  do cofre do Android e a digital. Antes da Google Play, ele precisa da chave de envio própria, e aí a instalação de teste sai do celular e entra a da loja de apps.
+
 - **Cupons do balcão e do delivery, o Pix que volta com confirmação e a senha que não zera à meia-noite (ERR-2201 a ERR-2206 e ERR-2208; 02/01/2027; sem migration) —
   depois do `.exe` 1.30.27; A MAIOR PARTE PEDE A LOJA.**
   **Precisa do `.zip` (ou do `.exe`) na loja com servidor:** PDV · Balcão › Cupons só com balcão, mesa, totem e retirada, e a lista quando a senha se repete; a tela

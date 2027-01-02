@@ -1,0 +1,65 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- O app fala com o Regem na nuvem (a loja, o que pede resposta, a conversa). -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- A digital ou o rosto que abre o app. Quem confere é o celular: o Regem não recebe nenhum dos dois. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+    <!-- O open_filex pede acesso às fotos, aos vídeos e às músicas do celular. Aqui ele só abre o PDF que está na pasta do próprio app, que não
+         precisa de permissão nenhuma: elas saem do pacote (e da página da loja de aplicativos). -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" tools:node="remove"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" tools:node="remove"/>
+
+    <!-- Nada do app vai para a cópia do celular na nuvem nem para o celular novo (Android 12+: `sem_copia`): o que está guardado só vale com a
+         chave deste aparelho. E nada sai sem criptografia. -->
+    <application
+        android:label="Mister"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/sem_copia"
+        android:usesCleartextTraffic="false">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <!-- O fundo enquanto o Flutter não desenhou a primeira tela. -->
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <!-- Usado pelo Flutter para gerar o GeneratedPluginRegistrant.java: não apagar. -->
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+    </application>
+    <queries>
+        <!-- Os menus de texto do Android (copiar, traduzir) — io.flutter.plugin.text.ProcessTextPlugin. -->
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- O WhatsApp do Mister, a política de privacidade e os links da resposta: no Android 11+ o app só enxerga quem abre o link com isto. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
+        </intent>
+        <!-- O leitor de PDF do celular. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="application/pdf"/>
+        </intent>
+    </queries>
+</manifest>

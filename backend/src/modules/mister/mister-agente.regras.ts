@@ -400,6 +400,8 @@ export interface ConversaDoMister {
   verValores: boolean;
   /** AG2: a pessoa está escrevendo pela TELA do Regem, e a resposta aparece ali. */
   naTela?: boolean;
+  /** App F1 (mig 674): é o aplicativo do Mister, com esta loja aberta (o nome, 'todas', ou null com uma loja só). */
+  noApp?: { loja: string | null } | null;
   /** Versão 6, M6d: a sessão com PIN está pendente (valores e dados de pessoas esperam o PIN; o link vai depois). */
   pinPendente?: boolean;
   /** "quinta-feira, 13/11/2026, 20:15" — o relógio da loja, dito por quem chama. */
@@ -489,7 +491,16 @@ export function blocoDaConversa(c: ConversaDoMister): string {
           : 'o perfil desta pessoa NÃO vê valores em reais'
     }`,
     `- Agora na loja: ${c.agora}`,
-    ...(c.naTela
+    ...(c.noApp
+      ? [
+          '- Por onde: a pessoa está no APLICATIVO do Mister, no celular dela. A resposta, os botões, os gráficos e os arquivos aparecem ali mesmo: não diga que mandou ou vai mandar ao WhatsApp.',
+          ...(c.noApp.loja === 'todas'
+            ? ['- No aplicativo ela está olhando todas as lojas: sem dizer a loja, a pergunta é sobre todas.']
+            : c.noApp.loja
+              ? [`- No aplicativo ela está com a loja ${limpar(c.noApp.loja)} aberta: sem dizer a loja, a pergunta é sobre ela.`]
+              : []),
+        ]
+      : c.naTela
       ? ['- Por onde: a pessoa está logada na TELA do Regem, não no WhatsApp. A resposta, os botões, os gráficos e os arquivos aparecem ali mesmo: não diga que mandou ou vai mandar ao WhatsApp ou ao celular dela.']
       : []),
     // Bar e restaurante viram a meia-noite trabalhando: para quem pergunta à 1h, "hoje" ainda é a noite que começou ontem.

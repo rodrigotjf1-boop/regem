@@ -26,6 +26,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INSTANTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 const NAO_DEU_CERTO = 'Não consegui fazer isso agora. Tente de novo daqui a pouco.';
 
+/** A loja aberta no aplicativo: uma das que a pessoa vê, ou 'todas'. Com uma loja só não há o que dizer. */
+function lojaAberta(e: EscopoDoMister, dita: unknown): string | null {
+  if (dita === undefined || dita === null || e.lojas.length < 2) return null;
+  if (dita === 'todas' || e.lojas.some((l) => l.id === dita)) return String(dita);
+  throw new BadRequestException('Não achei esta loja. Escolha a loja de novo.');
+}
+
 export interface ConversaNaTela extends Conversa {
   nome: string;
   /** O WhatsApp desta pessoa está ligado ao Mister? Sem isso, ele não a conhece e não há conversa. */
@@ -72,7 +79,10 @@ export class MisterConversaTelaService {
 
     const e = await this.paraVoce.escopo(user);
     const quem = await this.paraVoce.quem(e);
-    const chave = `tela:${e.colaboradorId}:${dto.chave.toLowerCase()}`;
+    // No aplicativo do Mister, a loja que ela tem aberta vai junto: "e ontem?" é sobre ela.
+    const noApp = !!user.celularDoMister;
+    const loja = noApp ? lojaAberta(e, dto.loja) : null;
+    const chave = `${noApp ? 'app' : 'tela'}:${e.colaboradorId}:${dto.chave.toLowerCase()}`;
     if (await this.fila.jaEntrou(chave)) return { ok: true };
     if (!(await this.numero.ler()).ligado) throw new ConflictException('O Mister está fora do ar agora. Tente mais tarde.');
 
@@ -95,7 +105,7 @@ export class MisterConversaTelaService {
       const [id] = await this.tela.guardar(dono, [{ texto: assunto }]);
       cita = id ? `tela:${id}` : null;
     }
-    const entrou = await this.fila.enfileirar({ ...quem.vinculos[0], telefone: quem.telefone }, texto, chave, null, cita, 'tela');
+    const entrou = await this.fila.enfileirar({ ...quem.vinculos[0], telefone: quem.telefone }, texto, chave, null, cita, 'tela', loja);
     if (!entrou && !(await this.fila.jaEntrou(chave))) throw new HttpException('Há mensagens suas esperando resposta. Espere o Mister responder.', HttpStatus.TOO_MANY_REQUESTS);
     return { ok: true };
   }

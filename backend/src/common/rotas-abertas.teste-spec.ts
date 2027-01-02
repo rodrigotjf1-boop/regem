@@ -34,6 +34,8 @@ export const GUARDAS_DE_COMPLEMENTO = [
   'CloudOnlyGuard',
   // Página do escritório: a sessão, o ajuste da loja e a vez do dia, antes de o arquivo ser lido. A rota continua aberta, e o serviço confere a sessão de novo.
   'PodeMandarDeVolta',
+  // O aplicativo do Mister: a sessão já conferida tem de ser a do aplicativo (a da tela não entra por ali).
+  'SoDoAppDoMisterGuard',
 ] as const;
 
 export type GrupoDeRotasAbertas = { motivo: string; rotas: readonly string[] };
@@ -52,6 +54,16 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
       'POST /api/v1/auth/register',
       'POST /api/v1/auth/verificar-cadastro',
       'POST /api/v1/distribuicao/login',
+    ],
+  },
+  {
+    motivo:
+      'Entrada no aplicativo do Mister, fechada até `APP_DO_MISTER=1` e a empresa liberada: o código que chega ao WhatsApp já ligado da pessoa, com limite de tentativas, ou a assinatura da chave que só aquele celular tem. A resposta é a mesma para o número que existe e o que não existe.',
+    rotas: [
+      'POST /api/v1/publico/mister/app/codigo',
+      'POST /api/v1/publico/mister/app/desafio',
+      'POST /api/v1/publico/mister/app/entrar',
+      'POST /api/v1/publico/mister/app/sessao',
     ],
   },
   {

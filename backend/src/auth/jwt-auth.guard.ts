@@ -6,6 +6,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { aparelhoDoTokenVale, rotaDoAppDoMister, SESSAO_DO_APP_DO_MISTER } from './sessao-do-app-do-mister';
 import { rotaDoTerminalDePonto, SESSAO_SO_DO_PONTO } from './sessao-do-ponto';
 import { JwtService } from '@nestjs/jwt';
 import { and, eq } from 'drizzle-orm';
@@ -130,6 +131,17 @@ export class JwtAuthGuard implements CanActivate {
       throw new ForbiddenException(
         'Esta sessão é só do terminal de ponto. Para o resto, entre pelo servidor da loja ou peça ao presidente o acesso online.',
       );
+    }
+
+    // A SESSÃO DO APLICATIVO DO MISTER (mig 674, `sessao-do-app-do-mister.ts`): quem entrou com o código do WhatsApp nunca passou pela
+    // senha do Regem. Só serve às rotas do aplicativo, e só enquanto aquele celular estiver ligado.
+    if (payload.so === SESSAO_DO_APP_DO_MISTER) {
+      if (!rotaDoAppDoMister(req)) throw new ForbiddenException('Esta entrada é só do aplicativo do Mister. Para o resto, entre no Regem com a sua senha.');
+      if (!(await aparelhoDoTokenVale(this.db, payload))) throw new UnauthorizedException('Este celular foi desligado do Mister. Entre de novo.');
+      req.user.celularDoMister = payload.app;
+    } else if (payload.so && payload.so !== SESSAO_SO_DO_PONTO) {
+      // Uma marca que esta versão não conhece é de uma sessão restrita: nunca vale como a geral.
+      throw new ForbiddenException('Esta sessão não serve aqui. Entre de novo.');
     }
 
     // Revalidação autoritativa contra o banco (cacheada por CACHE_MS).

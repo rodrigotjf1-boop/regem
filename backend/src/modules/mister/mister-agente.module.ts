@@ -390,6 +390,7 @@ import { MisterModule } from './mister.module';
   // Versão 6, M6f: a parte "Regras" do Mister na loja (a lista, pausar, retomar e apagar).
   // Versão 9, O2: a parte "Modelos de compra" do Mister na loja.
   controllers: [MisterLinkController, MisterDocumentosController, MisterRelatorioController, MisterMarketingController, MisterLinkPublicoController, MisterRegrasController, MisterCompraModelosController, MisterAprendizadoController, MisterParaVoceController, MisterConversaTelaController, MisterPerfilController, AutorizacoesController],
-  exports: [MisterAgenteService, MisterAvisosService],
+  // O aplicativo do Mister (App F1, `app/app-mister.module.ts`) usa a mesma conversa, a mesma caixa e o mesmo quadro da tela.
+  exports: [MisterAgenteService, MisterAvisosService, MisterFerramentasService, MisterParaVoceService, MisterQuadroService, MisterConversaTelaService],
 })
 export class MisterAgenteModule {}

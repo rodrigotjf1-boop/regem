@@ -10,7 +10,9 @@ import { escolherNumeroDaWaba, pedirCopiaDoApp } from '../whatsapp/coexistencia-
 import { tierParaNumero } from '../whatsapp/limite-meta';
 import {
   IDIOMA_DOS_MODELOS,
+  MODELO_DO_CODIGO,
   MODELOS_DO_MISTER,
+  mensagemDoCodigoPeloModelo,
   ModeloDoMister,
   SituacaoDoModelo,
   ToqueNoModelo,
@@ -598,7 +600,16 @@ export class MisterNumeroService {
     return { wamid };
   }
 
-  private async enviarOModelo(para: string, modelo: ModeloDoMister, parametros: [string, string], toque: ToqueNoModelo): Promise<{ wamid: string | null }> {
+  /** O código de entrada no aplicativo, pelo modelo de autenticação (fora das 24 horas). O código nunca é guardado com a mensagem. */
+  async enviarCodigoPeloModelo(para: string, codigo: string): Promise<{ wamid: string | null }> {
+    return this.postarOModelo(para, (destino) => mensagemDoCodigoPeloModelo(MODELO_DO_CODIGO, destino, codigo));
+  }
+
+  private enviarOModelo(para: string, modelo: ModeloDoMister, parametros: [string, string], toque: ToqueNoModelo): Promise<{ wamid: string | null }> {
+    return this.postarOModelo(para, (destino) => mensagemDoModelo(modelo, destino, parametros, toque));
+  }
+
+  private async postarOModelo(para: string, corpo: (destino: string) => object): Promise<{ wamid: string | null }> {
     const destino = soDigitos(para);
     const n = await this.ler();
     // Q1: o Evolution não tem janela nem modelo — quem chama confere `semJanela()` e manda o texto inteiro pelo `enviar`.
@@ -610,7 +621,7 @@ export class MisterNumeroService {
     const res = await this.buscar(`${GRAPH}/${n.phoneId}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(mensagemDoModelo(modelo, destino, parametros, toque)),
+      body: JSON.stringify(corpo(destino)),
     }).catch(() => null);
     if (!res || !res.ok) {
       const j: any = res ? await res.json().catch(() => ({})) : {};

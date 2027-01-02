@@ -10,6 +10,7 @@ import { IfoodPeloOrzuni } from '@/components/distribuicao/ifood-pelo-orzuni';
 import { PrecosNa99 } from '@/components/distribuicao/precos-na-99';
 import { ConferirComOsApps } from '@/components/distribuicao/conferir-com-os-apps';
 import { MisterNoConsole } from '@/components/distribuicao/mister-no-console';
+import { AppDoMisterNoConsole } from '@/components/distribuicao/app-do-mister-no-console';
 import { AvaliacaoDoAtendente } from '@/components/distribuicao/avaliacao-do-atendente';
 import { UsoDoAtendente } from '@/components/distribuicao/uso-do-atendente';
 import { UsoDaIaNoConsole } from '@/components/distribuicao/uso-da-ia-no-console';
@@ -174,7 +175,7 @@ function infraBadges(l: any) {
 export default function DistHome() {
   const router = useRouter();
   const [me, setMe] = useState<any>(null);
-  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'atendente' | 'vigia' | 'regras' | 'avisos' | 'esocial' | 'ponto' | 'defora' | 'auditoria' | 'usuarios'>('frota');
+  const [aba, setAba] = useState<'frota' | 'telemetria' | 'licencas' | 'atualizacoes' | 'integracoes' | 'dependencias' | 'mister' | 'appmister' | 'atendente' | 'vigia' | 'regras' | 'avisos' | 'esocial' | 'ponto' | 'defora' | 'auditoria' | 'usuarios'>('frota');
   const [pedidosInteg, setPedidosInteg] = useState<any[] | null>(null);
   // Os achados do vigia de código que pedem atenção (o número ao lado da aba; a aba atualiza ao decidir).
   const [vigiaAtencao, setVigiaAtencao] = useState(0);
@@ -364,6 +365,8 @@ export default function DistHome() {
     ...(podeTelemetria ? [{ k: 'dependencias', t: 'Dependências' }] : []),
     // O Mister é da Diretoria; o Técnico abre a aba só com o uso da IA (D-AG-79).
     ...(podeTelemetria ? [{ k: 'mister', t: 'Mister' }] : []),
+    // O aplicativo do Mister (App F1, mig 674): liberar cada empresa e ver quantas pessoas usam, só contagens — só a Diretoria.
+    ...(ehDiretoria ? [{ k: 'appmister', t: 'App do Mister' }] : []),
     // A avaliação automática do atendente virtual (Q1, mig 543): só a Diretoria — rodar gasta a chave da DMS.
     ...(ehDiretoria ? [{ k: 'atendente', t: 'Atendente' }] : []),
     // O vigia de código (mig 572): os achados, as voltas e a chave dele — Diretoria e Técnico (a chave, só a Diretoria).
@@ -866,6 +869,7 @@ export default function DistHome() {
 
         {aba === 'mister' && ehDiretoria && <MisterNoConsole />}
         {aba === 'mister' && !ehDiretoria && podeTelemetria && <UsoDaIaNoConsole />}
+        {aba === 'appmister' && ehDiretoria && <AppDoMisterNoConsole />}
         {aba === 'atendente' && ehDiretoria && (
           <>
             <AvaliacaoDoAtendente />

@@ -309,6 +309,8 @@ const EQUIPE: LinhaDoMapa[] = [
     'assistente_pedido', 'assistente_vitrine', 'assistente_google', 'assistente_google_correcao'),
   ...fica('equipe', 'A ligação do Regem com a IA do dono: de quem é, quem ligou, até quando vale e o que ela leu, que sai sozinho em 90 dias. O endereço e o acesso ficam só na impressão.',
     'ia_dono_ligacao', 'ia_dono_ajuste', 'ia_dono_consulta'),
+  ...fica('equipe', 'O celular de quem usa o aplicativo do Mister, o aceite, os ajustes e a resposta que a pessoa denunciou. Ela mesma apaga, no aplicativo.',
+    'app_mister_aparelho', 'app_mister_codigo', 'app_mister_denuncia', 'app_mister_empresa', 'app_mister_pessoa'),
   ...fica('equipe', MISTER,
     'mister_aprendizado', 'mister_aprovacao', 'mister_autorizacao', 'mister_autorizacao_fora', 'mister_autorizacao_oferta', 'mister_autorizacao_uso', 'mister_calado', 'mister_conversa', 'mister_decisao', 'mister_diario', 'mister_documento', 'mister_enviada',
     'mister_lista_compra', 'mister_memoria', 'mister_mensagem', 'mister_padrao', 'mister_perfil', 'mister_perfil_linha', 'mister_perfil_mudanca', 'mister_pergunta', 'mister_preferencia', 'mister_proposta', 'mister_recado', 'mister_regra',
