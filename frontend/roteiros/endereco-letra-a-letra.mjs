@@ -186,6 +186,8 @@ export default async function roteiroEnderecoLetraALetra({ nav, base, ok, foto, 
       const texto = umaLinha(await aviso.innerText(), 200);
       ok(/Entregamos só em parte de Vila Exemplo/.test(texto) && /Confirme o seu endereço com a loja antes de pagar/.test(texto), `${onde} · o aviso no endereço (${texto})`);
       ok(/Moro em Vila Exemplo/.test(await pergunta()), `${onde} · sem a rua, a pergunta leva o bairro (${await pergunta()})`);
+      const link = await aviso.getByRole('link', { name: 'Confirmar pelo WhatsApp' }).evaluate((el) => ({ linha: getComputedStyle(el).textDecorationLine, alto: Math.round(el.getBoundingClientRect().height) }));
+      ok(link.linha === 'underline' && link.alto >= 44, `${onde} · o botão do WhatsApp parece um link e cabe no dedo (${JSON.stringify(link)})`);
       await digitar(page, '#lp-nome', 'Ana Souza');
       await digitar(page, '#lp-rua', 'Rua das Flores');
       await digitar(page, '#lp-num', '45');

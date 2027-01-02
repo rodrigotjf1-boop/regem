@@ -14,7 +14,7 @@ export function AvisoBairroEmParte({ c }: { c: Cardapio }) {
         <b>{tituloEmParte(b)}</b>
         <span>{AVISO_EM_PARTE}</span>
         {link && (
-          <a className="flex min-h-8 items-center text-[13px] font-semibold underline underline-offset-2" href={link} target="_blank" rel="noreferrer">
+          <a className="ir" href={link} target="_blank" rel="noreferrer">
             Confirmar pelo WhatsApp
           </a>
         )}
