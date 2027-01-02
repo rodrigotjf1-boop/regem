@@ -46,6 +46,19 @@ describe('adaptarDidiFood — quem banca a promoção', () => {
     expect(loja + app).toBe(25400); // = items_discount (2540000 centavos)
   });
 
+  it('o preço do item leva o adicional pago, e a soma das linhas é o order_price (ERR-2207)', () => {
+    const soma = (r: any) => r.itens.reduce((t: number, i: any) => t + i.precoUnitario * i.quantidade, 0);
+    expect(soma(adaptarDidiFood(oficial))).toBe(57200); // o exemplo oficial: sku_price 48.300, total_price 57.200
+    const blend = { name: 'Blend 150gr', amount: 1, sku_price: 900 };
+    const pedido = (it: any) => adaptarDidiFood({ ...oficial, order_items: [{ app_item_id: '1', name: 'X-Salada', ...it }] });
+    // Dois lanches, cada um com um adicional de R$ 9,00 e outro sem preço.
+    expect(pedido({ amount: 2, sku_price: 2500, total_price: 6800, sub_item_list: [blend, { name: 'Sem cebola', amount: 1, sku_price: 0 }] }).itens[0]).toMatchObject({ quantidade: 2, precoUnitario: 34 });
+    // Sem o total da linha, a mesma conta pelo produto e pelos adicionais (o segundo, duas vezes).
+    expect(pedido({ amount: 2, sku_price: 2500, sub_item_list: [{ ...blend, amount: 2 }] }).itens[0].precoUnitario).toBe(43);
+    expect(pedido({ amount: 1, sku_price: 3000 }).itens[0].precoUnitario).toBe(30); // sem adicional, como era
+    expect(soma(pedido({ amount: 3, sku_price: 1000, total_price: 1000 }))).toBeCloseTo(10, 4); // a divisão que não fecha volta ao total
+  });
+
   it('bruto = order_price (itens sem promoção e sem entrega)', () => {
     const r = adaptarDidiFood(oficial);
     expect(r.valorBruto).toBe(57200);

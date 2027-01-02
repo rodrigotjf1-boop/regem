@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
-import { avisarEstornoGogem } from '@/lib/estorno-gogem';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,11 +12,10 @@ import { DetalheEntregadorDoCanal } from '@/components/delivery/logistica-canal'
 import { LinhaDoTempoPedido } from '@/components/delivery/linha-do-tempo-pedido';
 import { ondeSaiu } from '@/lib/reimpressao';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
-import { avisarComprovante } from '@/lib/comprovante';
 import { ItensDoPedido } from './itens-do-pedido';
 import { horaCurta, textoDoOutroPedido } from '@/lib/pedido-repetido';
 import { ItensDaPerda, type MarcaDaPerda } from './itens-da-perda';
-import { MotivoDoCancelamento, useMotivoDoCancelamento } from './motivo-do-cancelamento';
+import { CancelarPedido } from './cancelar-pedido';
 import { AlteracaoDoPedido } from './alteracao-do-pedido';
 import { MudarHorarioGaveta } from './mudar-horario-gaveta';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
@@ -91,12 +89,10 @@ export function PedidoDetalhe({
   // "Mudar o horário" do pedido agendado (mig 455): a gaveta.
   const [mudarHorario, setMudarHorario] = useState(false);
   // cancelar
-  const aoCancelar = useMotivoDoCancelamento(p, modo === 'cancelar'); // "Por quê?", com a conta de quem não busca (mig 629)
+  const [motivoDoCancelar, setMotivoDoCancelar] = useState(''); // o motivo que já vem escrito (o cliente pediu pelo WhatsApp)
   const [motivo, setMotivo] = useState('');
   const [senha, setSenha] = useState('');
   const campoSenha = useSenhaSemSalvar(); // o navegador não oferece guardar a senha do gestor (PC da loja)
-  // mig 128 — destino do insumo já baixado ao cancelar: reutilizado x perda.
-  const [reaproveitado, setReaproveitado] = useState(true);
   // Perda parcial (28/10/2026): os itens marcados como perdidos (null = a lista ainda não carregou).
   const [perda, setPerda] = useState<MarcaDaPerda[] | null>(null);
   // alterar — itens
@@ -233,23 +229,6 @@ export function PedidoDetalhe({
       else toast.error(`O aviso não saiu: ${r?.motivo ?? 'tente de novo'}.`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível avisar o cliente.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function confirmarCancelamento() {
-    if (!senha.trim()) return toast.error('Informe a senha do gestor.');
-    setBusy(true);
-    try {
-      const r: any = await api.cancelarDelivery(p.id, aoCancelar.escolha.motivo || undefined, senha, reaproveitado, reaproveitado ? null : perda, aoCancelar.escolha.naoRetirou);
-      toast.success(r?.estoqueAviso ? `Pedido cancelado. ${r.estoqueAviso}` : 'Pedido cancelado.');
-      avisarEstornoGogem(r);
-      avisarComprovante(r);
-      onChanged();
-      onClose();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Erro ao cancelar');
     } finally {
       setBusy(false);
     }
@@ -415,7 +394,7 @@ export function PedidoDetalhe({
                     size="sm"
                     variant="destructive"
                     onClick={() => {
-                      aoCancelar.setDetalhe('pedido do cliente');
+                      setMotivoDoCancelar('pedido do cliente');
                       setModo('cancelar');
                     }}
                     disabled={busy}
@@ -659,51 +638,15 @@ export function PedidoDetalhe({
 
         {/* ===== CANCELAR ===== */}
         {modo === 'cancelar' && (
-          <div className="mt-3">
-            <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">
-              Confirmar cancelamento? Esta ação não pode ser desfeita: a venda é estornada, a cozinha é avisada e o pedido não pode ser reaberto.
-            </p>
-            <div className="mt-3 space-y-3">
-              <MotivoDoCancelamento id="pedido-cancelar-motivo" m={aoCancelar} exemplo="Ex.: cliente desistiu" />
-              <div className="space-y-1">
-                <Label htmlFor="pedido-cancelar-senha" className="text-xs">Senha de quem libera (presidente, gerente ou supervisão)</Label>
-                <Input {...campoSenha} id="pedido-cancelar-senha" aria-label="Senha de quem libera (presidente, gerente ou supervisão)" value={senha} onChange={(e) => setSenha(e.target.value)} placeholder="senha de quem libera" />
-              </div>
-            </div>
-            {/* Só o pedido já aceito tem cozinha: perda baixa o insumo do estoque (se a produção
-                começou); reutilizado deixa no estoque. O servidor responde o que aconteceu. */}
-            {['confirmado', 'pronto', 'despachado', 'entregue'].includes(p.status) && (
-              <div className="mt-3 space-y-1.5">
-                <p className="text-xs font-medium">O que aconteceu com os insumos deste pedido?</p>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    aria-pressed={reaproveitado}
-                    onClick={() => setReaproveitado(true)}
-                    className={`flex-1 rounded-md border px-2 py-1.5 text-xs font-medium ${reaproveitado ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground'}`}
-                  >
-                    ♻️ Reutilizados (ficam no estoque)
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={!reaproveitado}
-                    onClick={() => setReaproveitado(false)}
-                    className={`flex-1 rounded-md border px-2 py-1.5 text-xs font-medium ${!reaproveitado ? 'border-destructive bg-destructive/10 text-destructive' : 'border-border text-muted-foreground'}`}
-                  >
-                    🗑️ Perda (saem do estoque)
-                  </button>
-                </div>
-                {/* Perda parcial (dono, 28/10/2026): o que não se perdeu, desmarca-se. */}
-                {!reaproveitado && <ItensDaPerda pedidoId={p.id} onChange={setPerda} />}
-              </div>
-            )}
-            <div className="mt-4 flex gap-2">
-              <Button type="button" variant="ghost" className="flex-1" onClick={() => setModo('view')}>Voltar</Button>
-              <Button type="button" className="flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={confirmarCancelamento} disabled={busy}>
-                {busy ? '…' : 'Confirmar cancelamento'}
-              </Button>
-            </div>
-          </div>
+          <CancelarPedido
+            pedido={p}
+            motivoInicial={motivoDoCancelar}
+            aoVoltar={() => setModo('view')}
+            aoCancelar={() => {
+              onChanged();
+              onClose();
+            }}
+          />
         )}
 
         {/* ===== REGISTRAR PERDA (pedido cancelado fora da loja) ===== */}

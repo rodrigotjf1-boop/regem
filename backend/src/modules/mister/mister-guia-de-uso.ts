@@ -218,7 +218,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     id: 'cancelar-pedido',
     titulo: 'Cancelar um pedido do delivery',
     ...DELIVERY_PAINEL,
-    palavras: ['cancelar pedido', 'cancelamento', 'estornar pedido', 'cliente desistiu', 'perda', 'reutilizados'],
+    palavras: ['cancelar pedido', 'cancelar no delivery', 'cancelamento', 'estornar pedido', 'cliente desistiu', 'perda', 'reutilizados'],
     passos: [
       'Selecione o pedido e clique em "CANCELAR"; abre o detalhe.',
       'Clique em "Cancelar", escreva o "Motivo" e a senha de quem libera (presidente, gerente ou supervisão).',
@@ -227,7 +227,11 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     ],
     botoes: ['CANCELAR', 'Cancelar', 'Motivo', '♻️ Reutilizados (ficam no estoque)', '🗑️ Perda (saem do estoque)', 'Confirmar cancelamento'],
     imagem: ['o pedido selecionado na lista', 'o botão "CANCELAR"'],
-    notas: ['Não dá para desfazer: a venda é estornada, a cozinha é avisada e o pedido não reabre.'],
+    notas: [
+      'Não dá para desfazer: a venda é estornada, a cozinha é avisada e o pedido não reabre.',
+      'Se o cliente pagou no Pix online, o valor volta para ele: a tela diz quanto e pede a confirmação antes.',
+    ],
+    veja: ['cupons-do-delivery'],
   },
   {
     id: 'tempo-de-preparo',
@@ -525,13 +529,30 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     perm: 'cupons',
     palavras: ['reimprimir', 'segunda via', 'cancelar venda', 'estornar venda', 'cupom da venda', 'vendas do dia'],
     passos: [
-      'Busque a venda pela senha ou pelo número ("Buscar") ou abra em "Últimas vendas".',
-      'No detalhe, "🖨 Reimprimir (térmica)" ou "Cancelar venda (estornar)".',
+      'Busque a venda pela senha ("Buscar") ou abra em "Últimas vendas". A senha se repete de um dia para o outro: com mais de uma venda, a tela mostra todas, com a hora e o valor, e você escolhe.',
+      'No detalhe, "🖨 Reimprimir (térmica)" ou "Cancelar venda (estornar)". Se o cliente pagou no Pix online, a tela avisa quanto volta para ele e pede a confirmação antes.',
     ],
     botoes: ['Buscar', 'Últimas vendas', '🖨 Reimprimir (térmica)', 'Cancelar venda (estornar)'],
     imagem: ['PDV · Balcão › Cupons, no menu', 'o campo "Buscar por senha/nº"', 'a lista "Últimas vendas"'],
-    notas: ['Esta tela é a lista das vendas; o cupom de desconto é outro assunto.'],
-    veja: ['cupom-desconto'],
+    notas: ['Aqui ficam o balcão, a mesa, o totem e a retirada; as entregas ficam nos cupons do delivery.', 'Esta tela é a lista das vendas; o cupom de desconto é outro assunto.'],
+    veja: ['cupons-do-delivery', 'cupom-desconto'],
+  },
+  {
+    id: 'cupons-do-delivery',
+    titulo: 'Consultar, reimprimir ou cancelar uma entrega já feita',
+    caminho: ['Delivery', 'Cupons'],
+    rota: '/delivery/cupons',
+    perm: 'delivery',
+    palavras: ['cupons do delivery', 'entrega de ontem', 'pedido finalizado', 'cancelar entrega finalizada', 'reimprimir entrega', 'pedidos do turno'],
+    passos: [
+      'A lista abre no turno do caixa de entregas. "Hoje" e "Outro dia" mostram os outros pedidos, e a busca acha pelo número, pelo cliente ou pelo bairro.',
+      'Na linha, "Reimprimir" manda a via de novo e "Abrir" mostra o pedido com os itens.',
+      'Para cancelar: "Abrir", "Cancelar", o motivo e a senha de quem libera. Se o cliente pagou no Pix online, a tela avisa quanto volta para ele e pede a confirmação antes.',
+    ],
+    botoes: ['Hoje', 'Outro dia', 'Reimprimir', 'Abrir', 'Cancelar'],
+    imagem: ['Delivery › Cupons, no menu', 'o período, começando por "Hoje"', 'o botão "Abrir" do pedido'],
+    notas: ['Aqui ficam só as entregas; o balcão e a retirada ficam nos cupons do balcão.', 'Não dá para desfazer um cancelamento.'],
+    veja: ['cancelar-pedido', 'reimprimir-cancelar-venda'],
   },
 
   // ── Relatórios ──
@@ -795,11 +816,11 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     ],
     passos: [
       'Abra a parte "Onde cada documento sai".',
-      'Para cada documento ("Via do cliente", "Via do delivery", "Via da retirada", "Comanda do entregador", "Caixa do delivery"), marque as impressoras e o número de vias.',
+      'Para cada documento ("Via do cliente", "Via do delivery", "Via da retirada", "Comanda do entregador", "Cancelamento do delivery", "Caixa do delivery"), marque as impressoras e o número de vias.',
       'Clique em "Salvar alterações".',
     ],
     botoes: [
-      'Onde cada documento sai', 'Via do cliente', 'Via do delivery', 'Via da retirada', 'Comanda do entregador', 'Caixa do delivery', 'Salvar alterações',
+      'Onde cada documento sai', 'Via do cliente', 'Via do delivery', 'Via da retirada', 'Comanda do entregador', 'Cancelamento do delivery', 'Caixa do delivery', 'Salvar alterações',
       'Quando sai', 'Na entrega ao cliente', 'Entregar', 'Cobrar e entregar',
     ],
     imagem: ['Configurações › Impressoras e cupons, no menu', 'a parte "Onde cada documento sai"'],

@@ -57,6 +57,9 @@ import {
 // entregadores, com opção de reimpressão"). O modelo do Estoque: o título com a contagem, as situações com a quantidade que
 // filtram, os filtros, a soma por forma e as ações na linha; sem espaço, a tabela vira cartões. As contagens e a soma vêm do
 // servidor (valem para o período inteiro, antes da página — V39); a lista chega de 50 em 50.
+// Com `cupons`, é Delivery › Cupons (pedido do dono, 02/01/2027: "uma opção de cupons somente com os cupons do delivery para consultas
+// e cancelamentos quando necessário"): a mesma lista, sem a soma, o entregador e a lista impressa, abrindo no turno aberto, e com o
+// "Cancelar" na gaveta do pedido.
 // A régua dos relatórios (V48): a loja em uso, escrita junto do período, e "Somar todas as lojas" para o presidente com mais de
 // uma; os valores em R$ só com "Ver valores em R$" — a permissão E o que o servidor disse (`verFinanceiro`), que já manda nulo
 // a quem não a tem. Sem ela, a soma vira a contagem por forma e a coluna "Total" sai.
@@ -79,14 +82,17 @@ const DO_CANAL = 'canal';
 /** Como a leitura aparece: a primeira (esqueleto), "Mostrar mais" (a lista fica) ou depois do acerto (sem piscar). */
 type ComoLer = 'novo' | 'mais' | 'silencioso';
 
-export function RelatorioPedidos() {
+export function RelatorioPedidos({ cupons = false }: { cupons?: boolean }) {
   const router = useRouter();
   const loja = useEscopoDeLoja();
   // A permissão "Ver valores em R$" vem do token: lida só no navegador, depois da montagem (como o dia da loja).
   const [verFin, setVerFin] = useState(false);
   // O dia da loja só no navegador, depois da montagem (V35): a página é desenhada antes no servidor.
   const [hoje, setHoje] = useState('');
-  const [periodo, setPeriodo] = useState<Periodo>('hoje');
+  // Cupons abre no turno aberto: depois da meia-noite, "Hoje" esconderia os pedidos da noite. Fechado há mais de
+  // 6 horas, "Hoje".
+  const [periodo, setPeriodo] = useState<Periodo>(cupons ? 'turno' : 'hoje');
+  const procurandoOTurno = useRef(cupons);
   const [turnoId, setTurnoId] = useState('');
   const [dia, setDia] = useState('');
   const [forma, setForma] = useState<'' | GrupoDoRelatorio>('');
@@ -146,12 +152,22 @@ export function RelatorioPedidos() {
     void ler(
       () => api.relatorioPedidosDelivery(q, lim, loja.total),
       (r) => {
+        if (procurandoOTurno.current) {
+          procurandoOTurno.current = false;
+          const fechou = r.periodo.turno?.fechadaEm;
+          if (fechou && Date.now() - new Date(fechou).getTime() > 6 * 3_600_000) return setPeriodo('hoje');
+        }
         setDados(r);
         setErro('');
         setEstado('pronto');
       },
       (e) => {
         const msg = e instanceof Error ? e.message : 'A conexão com o servidor falhou.';
+        // A loja que nunca abriu o caixa de entregas não tem turno: a tela abre em "Hoje".
+        if (procurandoOTurno.current && (e as { status?: number })?.status === 400) {
+          procurandoOTurno.current = false;
+          return setPeriodo('hoje');
+        }
         if (voltarPara != null) setLimite(voltarPara);
         if (como === 'novo' || estadoAgora.current === 'lendo') {
           setErro(msg);
@@ -258,7 +274,10 @@ export function RelatorioPedidos() {
                 key={p.valor}
                 type="button"
                 aria-pressed={periodo === p.valor}
-                onClick={() => setPeriodo(p.valor)}
+                onClick={() => {
+                  procurandoOTurno.current = false;
+                  setPeriodo(p.valor);
+                }}
                 className={`rounded-full px-3 py-1.5 text-sm font-semibold transition ${
                   periodo === p.valor ? 'bg-primary text-primary-foreground' : 'border border-border text-muted-foreground hover:bg-muted'
                 }`}
@@ -343,7 +362,7 @@ export function RelatorioPedidos() {
             </div>
           )}
 
-          <TituloLista id="rel-pedidos-titulo" titulo="Pedidos" total={dados.total} mostrando={dados.pedidos.length} um="pedido" varios="pedidos" />
+          <TituloLista id="rel-pedidos-titulo" titulo={cupons ? 'Cupons do delivery' : 'Pedidos'} total={dados.total} mostrando={dados.pedidos.length} um="pedido" varios="pedidos" />
 
           <SituacoesContadas
             todas={{ rotulo: 'Todos', n: dados.contagem.todos }}
@@ -361,7 +380,7 @@ export function RelatorioPedidos() {
               valor={forma}
               aoMudar={(v) => setForma(v as '' | GrupoDoRelatorio)}
             />
-            <FiltroSelect
+            {!cupons && <FiltroSelect
               id="rel-pedidos-entregador"
               rotulo="Entregador"
               todos="Todos"
@@ -372,7 +391,7 @@ export function RelatorioPedidos() {
               ]}
               valor={entregador}
               aoMudar={setEntregador}
-            />
+            />}
             <FiltroBusca id="rel-pedidos-busca" valor={buscaDigitada} aoMudar={setBuscaDigitada} placeholder="Número, cliente ou bairro" />
           </Filtros>
 
@@ -433,7 +452,7 @@ export function RelatorioPedidos() {
           ) : (
             <>
               {/* A soma por forma, fora os cancelados: do filtro inteiro, não só da página. Sem "Ver valores em R$", a contagem. */}
-              <Card className="p-4">
+              {!cupons && <Card className="p-4">
                 <h3 className="font-display text-sm font-bold">
                   {veValores ? 'Soma por forma · fora os cancelados' : 'Pedidos por forma · fora os cancelados'}
                 </h3>
@@ -479,11 +498,13 @@ export function RelatorioPedidos() {
                       ? 'O pedido dividido entra em cada forma com a sua parte.'
                       : 'O pedido dividido conta em cada forma em que foi pago.'}
                 </p>
-              </Card>
+              </Card>}
 
               <ListaDados<PedidoDoRelatorio>
                 legenda={
-                  veValores
+                  cupons
+                    ? 'Cupons dos pedidos de entrega do período, com o pagamento, a situação e as ações'
+                    : veValores
                     ? 'Pedidos de entrega do período, com o entregador, o pagamento, o total, a situação e as ações'
                     : 'Pedidos de entrega do período, com o entregador, o pagamento, a situação e as ações'
                 }
@@ -501,13 +522,17 @@ export function RelatorioPedidos() {
                       </span>
                     ),
                   },
-                  {
-                    titulo: 'Entregador',
-                    celula: (p) => {
-                      const e = entregadorNaLinha(p);
-                      return e.alerta ? <Selo tom="aviso">{e.texto}</Selo> : e.texto;
-                    },
-                  },
+                  ...(cupons
+                    ? []
+                    : [
+                        {
+                          titulo: 'Entregador',
+                          celula: (p: PedidoDoRelatorio) => {
+                            const e = entregadorNaLinha(p);
+                            return e.alerta ? <Selo tom="aviso">{e.texto}</Selo> : e.texto;
+                          },
+                        },
+                      ]),
                   { titulo: 'Pagamento', celula: (p) => <span className="block min-w-0 break-words">{pagamentoNaLinha(p, veValores)}</span> },
                   ...(veValores
                     ? [
@@ -541,7 +566,7 @@ export function RelatorioPedidos() {
                         },
                       ]
                     : []),
-                  { rotulo: 'Ver', icone: Eye, aoClicar: (r: PedidoDoRelatorio) => setVer(r) },
+                  { rotulo: cupons ? 'Abrir' : 'Ver', icone: Eye, aoClicar: (r: PedidoDoRelatorio) => setVer(r) },
                 ]}
               />
 
@@ -555,11 +580,13 @@ export function RelatorioPedidos() {
                       {lendoMais ? 'Lendo…' : 'Mostrar mais'}
                     </Button>
                   ) : (
-                    <span className={`text-xs ${texto2}`}>A tela mostra até {LIMITE_MAXIMO}: use os filtros para achar o resto. A lista impressa sai com todos.</span>
+                    <span className={`text-xs ${texto2}`}>A tela mostra até {LIMITE_MAXIMO}: use os filtros para achar o resto.{!cupons && ' A lista impressa sai com todos.'}</span>
                   ))}
-                <Button type="button" variant="outline" className="ml-auto" onClick={() => void imprimirLista()} disabled={imprimindoLista}>
-                  {imprimindoLista ? 'Imprimindo…' : '🖨 Imprimir a lista'}
-                </Button>
+                {!cupons && (
+                  <Button type="button" variant="outline" className="ml-auto" onClick={() => void imprimirLista()} disabled={imprimindoLista}>
+                    {imprimindoLista ? 'Imprimindo…' : '🖨 Imprimir a lista'}
+                  </Button>
+                )}
               </div>
             </>
           )}
@@ -572,6 +599,14 @@ export function RelatorioPedidos() {
           comValores={veValores}
           reimprimindo={reimprimindo === ver.pedidoId}
           aoReimprimir={(p) => void reimprimir(p, true)}
+          aoCancelar={
+            cupons
+              ? () => {
+                  setVer(null);
+                  lerRelatorio(consulta, limite, 'silencioso');
+                }
+              : undefined
+          }
           aoFechar={() => setVer(null)}
         />
       )}

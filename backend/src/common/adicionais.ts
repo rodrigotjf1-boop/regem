@@ -145,14 +145,38 @@ function textoDosGrupos(grupos: { tipo: string; nome: string; vezes: number }[])
  * cada uma na sua linha, embaixo do produto — numa linha só, a bebida passava batida. Aceita o texto do nosso cardápio
  * ("+ Batata média · sem Cebola") e o dos canais ("Batata média · 2x Coca-Cola"); o que vem sem sinal ganha o "+".
  * O KDS e o cupom de uma linha seguem com o texto inteiro.
+ *
+ * `quantidade`: a do ITEM. Com mais de uma unidade, a linha diz quantos são ao todo e quantos vão em cada uma (`escolhaNoItem`).
  */
-export function linhasDasEscolhas(texto: string | null | undefined): string[] {
+export function linhasDasEscolhas(texto: string | null | undefined, quantidade?: unknown): string[] {
   return String(texto ?? '')
     .split(SEPARADOR_ESCOLHAS)
     .map((s) => s.trim())
     .filter(Boolean)
-    .map((s) => (/^(\+|-|sem\b)/i.test(s) ? s : `+ ${s}`));
+    .map((s) => (/^(\+|-|sem\b)/i.test(s) ? s : `+ ${s}`))
+    .map((s) => escolhaNoItem(s, quantidade));
 }
+
+/**
+ * A ESCOLHA NO ITEM COM MAIS DE UMA UNIDADE (pedido do dono, 02/01/2027: "colocar a quantidade de blends para saber se os dois têm
+ * adicional, ficou agrupado"): "2x X-Salada" com "+ blend 150gr" não dizia se era um blend em cada lanche ou um só para os dois. A escolha
+ * gravada é sempre POR UNIDADE, em todo canal (o preço da linha é quantidade × (produto + adicionais)): dois lanches com adicionais
+ * diferentes são duas linhas do pedido. Então a linha diz os dois números: "+ 2x blend 150gr (1 em cada)", "sem Cebola (nos 2)". Um item
+ * só, ou vendido por peso, fica como está. O que a via manda CONFERIR no pedido (`PREFIXO_CONFERIR`) também.
+ * A MESMA regra está em `frontend/src/lib/escolha-no-item.ts` (o `check:kds` confere os mesmos exemplos nos dois).
+ */
+export function escolhaNoItem(linha: string, quantidade: unknown): string {
+  const q = Number(quantidade);
+  if (!Number.isInteger(q) || q < 2 || linha.includes(PREFIXO_CONFERIR)) return linha;
+  const m = /^\+\s*(?:(\d+)\s*x\s+)?(.+)$/i.exec(linha);
+  if (!m) return `${linha} (nos ${q})`;
+  const cada = Math.max(1, Number(m[1] ?? 1));
+  return `+ ${cada * q}x ${m[2]} (${cada} em cada)`;
+}
+
+/** As escolhas do item num texto só, com a mesma conta ("+ 2x Bacon (1 em cada) · sem Cebola (nos 2)"). */
+export const textoDasEscolhasNoItem = (texto: string | null | undefined, quantidade: unknown): string =>
+  linhasDasEscolhas(texto, quantidade).join(SEPARADOR_ESCOLHAS);
 
 // IMP-R2-06 + IMP-R1-13 (auditoria da Impressão, rodada 4, 30/11/2026): a chave tirava o "sem" ANTES de comparar — com as opções
 // "Sem cebola" (sem código) e "Cebola" (com código, gravada), o "Sem cebola" do canal consumia a "Cebola" gravada, e o "Cebola"

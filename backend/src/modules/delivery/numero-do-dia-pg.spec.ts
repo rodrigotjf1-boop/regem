@@ -192,14 +192,17 @@ descrever('o número do dia do pedido (INT-R1-81)', () => {
     expect([px.numero, py.numero]).toEqual([1, 1]);
   });
 
-  it('o dia é o da operação (São Paulo), em qualquer fuso da sessão: o pedido de ontem às 23:59 não conta; o de hoje às 00:01 conta', async () => {
+  // Pedido do dono (02/01/2027): "ao passar de meia noite nao resetar a senha do delivery, tem momentos que ficam mais de um pedido
+  // com a mesma senha". O número do pedido é a senha D: ele recomeça às 6h da manhã, no fuso da operação, nunca à meia-noite.
+  it('o dia é o expediente da operação (São Paulo, das 6h às 6h), em qualquer fuso da sessão: o pedido das 05:59 não conta; o das 06:01 conta', async () => {
     const { t, u } = await empresa();
     const d = servico();
     const ontem = await d.ingest(t, u, 'cardapio_web', raw('8121'));
     const hoje = await d.ingest(t, u, 'cardapio_web', raw('8122'));
-    const meiaNoite = `(((now() at time zone 'America/Sao_Paulo')::date)::timestamp at time zone 'America/Sao_Paulo')`;
-    await q(`update pedido_externo set criado_em = ${meiaNoite} - interval '1 minute', numero = 41 where id = $1`, [ontem.id]);
-    await q(`update pedido_externo set criado_em = ${meiaNoite} + interval '1 minute', numero = 6 where id = $1`, [hoje.id]);
+    const comeco = new Date((await q(`select ((((now() at time zone 'America/Sao_Paulo') - interval '6 hours')::date + time '06:00') at time zone 'America/Sao_Paulo') as c`))[0].c);
+    const minutos = (n: number) => new Date(comeco.getTime() + n * 60_000);
+    await q(`update pedido_externo set criado_em = $2, numero = 41 where id = $1`, [ontem.id, minutos(-1)]);
+    await q(`update pedido_externo set criado_em = $2, numero = 6 where id = $1`, [hoje.id, minutos(1)]);
     const novo = await d.ingest(t, u, 'cardapio_web', raw('8123'));
     expect(novo.numero).toBe(7);
   });

@@ -8,6 +8,7 @@ import { ehPausaDoPagamento } from '@/lib/pausa-do-pagamento';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { EtiquetaKds } from '@/components/kds/kds-cartao-pedido';
 import { KdsLados } from '@/components/kds/kds-lados';
+import { textoDasEscolhasNoItem } from '@/lib/escolha-no-item';
 import { aReceberNoCartao, entregadorNoKds, kdsPerguntaQuemLeva, type EntregadorParaDespacho } from '@/lib/acerto-entregador';
 import {
   acoesDoDespacho,
@@ -280,7 +281,7 @@ export const KdsDespacho = forwardRef<KdsDespachoUi, PropsDoDespacho>(function K
                     <span className="font-bold tabular-nums" style={{ fontFamily: MONO }}>{Number(it.quantidade)}×</span> {it.descricao}
                     {/* adicionais e observação em CAIXA ALTA (pedido do dono, 16/11/2026), em vermelho e negrito (04/12/2026), como
                         no cartão das estações */}
-                    {it.complementosTexto ? <span className="font-extrabold uppercase" style={{ color: T.destaque }}> · {it.complementosTexto}</span> : null}
+                    {it.complementosTexto ? <span className="font-extrabold uppercase" style={{ color: T.destaque }}> · {textoDasEscolhasNoItem(it.complementosTexto, it.quantidade)}</span> : null}
                     {it.observacao ? <span className="block font-extrabold uppercase" style={{ color: T.destaque, fontSize: fs(14) }}>Obs.: {it.observacao}</span> : null}
                   </li>
                 ))}

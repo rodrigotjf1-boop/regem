@@ -725,12 +725,16 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
       .map((s: any) => complementoDe(s, ['app_item_id', 'sku_id'], ['amount']))
       .filter(Boolean) as ComplementoCanal[];
     const qtd = Number(it.amount) || 1;
-    const unitCents = Number(it.sku_price ?? (Number(it.total_price) || 0) / qtd) || 0;
+    // `total_price` é a linha inteira COM o adicional pago, e é o que soma em `order_price` (o exemplo oficial, e 1.076 de 1.076
+    // pedidos reais de 120 dias, 02/01/2027). O `sku_price` é só o produto: usado primeiro, o adicional pago sumia do item da
+    // venda, da via e da nota em 192 deles (ERR-2207). Sem o total da linha, a conta é a mesma: o produto mais os adicionais.
+    const linhaCents = Number(it.total_price) || 0;
+    const adicionaisCents = (it.sub_item_list ?? []).reduce((t: number, s: any) => t + (Number(s?.sku_price) || 0) * (Number(s?.amount) || 1), 0);
     return {
       codigo: it.app_item_id ?? undefined,
       descricao: it.name ?? 'Item',
       quantidade: qtd,
-      precoUnitario: unitCents / 100,
+      precoUnitario: linhaCents > 0 ? unitarioDaLinha(linhaCents / 100, qtd) : ((Number(it.sku_price) || 0) + adicionaisCents) / 100,
       observacao: it.remark || undefined,
       complementos: textoComplementos(compl),
       complementosItens: compl.length ? compl : undefined,

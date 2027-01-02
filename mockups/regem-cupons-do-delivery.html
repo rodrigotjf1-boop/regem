@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Cupons do balcão e do delivery (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (02/01/2027) — CUPONS DO BALCÃO E DO DELIVERY. Nada aqui fala com o Regem; a loja ("Burger da Praça"), os clientes e os
+   valores são inventados. O estilo é o do regem-retirada-nao-buscada.html.
+   Pedido do dono (02/01/2027): "cupons do balcão está aparecendo de delivery junto, e quando as senhas são as mesmas no filtro abre a
+   primeira que encontra. No balcão só os pedidos balcão e retirada. No delivery podíamos adicionar uma opção de cupons somente com os
+   cupons do delivery para consultas e cancelamentos quando necessário. Cancelamentos pagos no Pix online perguntar antes e com atenção,
+   avisando que o valor estorna e volta ao cliente. Ao passar de meia-noite não resetar a senha do delivery […]. Colocar a quantidade de
+   blends para saber se os dois têm adicional, ficou agrupado. Cancelamentos não saíram as impressões. Nas vias delivery que vão com o
+   entregador colocar as bebidas em negrito."
+   Vistas: (1) O que achei; (2) Balcão › Cupons; (3) Delivery › Cupons; (4) O Pix que volta; (5) Na via e no KDS; (6) Notas e decisões
+   (CU-1 a CU-10). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#8A4214; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button[disabled]{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+main{max-width:1180px;margin:0 auto;padding:16px 16px 96px}
+h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+h2{font-family:var(--display);font-size:18px;margin:22px 0 8px}
+h3{font-family:var(--display);font-size:16px;margin:0 0 6px}
+.intro{color:var(--ink-2);max-width:880px;margin:0 0 14px}
+.mini{font-size:13px;color:var(--ink-2);margin:8px 0 0}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctls > span{font-weight:700;color:var(--ink-2)}
+.ctls button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600}
+.ctls button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin:0 0 12px}
+.lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;align-items:start}
+.linha{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;background:var(--card);text-align:left;margin:0 0 8px}
+.linha > span:first-child{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.linha b{font-family:var(--mono)}
+.linha small{display:block;color:var(--ink-2);font-size:12.5px}
+.val{font-family:var(--mono);font-weight:700;white-space:nowrap}
+.riscado{text-decoration:line-through;color:var(--ink-2)}
+.chip{display:inline-block;font-style:normal;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:700;background:var(--info-bg);color:var(--info)}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.warn{background:var(--warn-bg);color:var(--warn)}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:42px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;background:#fff}
+.busca{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+.busca > div{flex:1 1 200px;min-width:0}
+.bt{min-height:42px;padding:0 14px;border-radius:10px;font-weight:700;border:1.5px solid var(--line-2);background:#fff}
+.bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt.per{background:var(--crit);border-color:var(--crit);color:#fff}
+.bts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.bts .bt{flex:1 1 150px}
+.pix{border:2px solid var(--crit);background:var(--crit-bg);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.pix p{margin:0 0 8px}
+.pix .t{font-family:var(--display);font-weight:800;font-size:17px}
+.pix label{display:flex;gap:10px;align-items:center;min-height:44px;background:#fff;border:1px solid #E7B8B8;border-radius:9px;padding:8px 12px;font-weight:700}
+.pix input{width:20px;height:20px;flex:none;accent-color:var(--crit)}
+.papel{background:#fff;border:1px solid var(--line-2);border-radius:6px;padding:14px 12px;font-family:var(--mono);font-size:13.5px;line-height:1.55;max-width:380px;overflow-wrap:anywhere}
+.papel p{margin:0} .papel .n{font-weight:700} .papel .neg{font-weight:700;font-size:15px} .papel hr{border:0;border-top:1px dashed #8A99A8;margin:8px 0}
+.kds{background:#FFFFFF;border:2px solid var(--line-2);border-radius:12px;padding:12px;max-width:380px}
+.kds .it{font-weight:800;font-size:20px} .kds .e{font-weight:800;font-size:17px;padding-left:14px}
+table{width:100%;border-collapse:collapse;font-size:14px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);font-family:var(--display)}
+@media (max-width:640px){
+  table,tbody,tr,td{display:block;width:100%} thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  tr{border-bottom:1px solid var(--line);padding:8px 0} td{border:0;padding:3px 12px}
+  td[data-r]::before{content:attr(data-r);display:block;font-size:11.5px;font-weight:700;color:var(--ink-2)}
+}
+.dec{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:0 0 10px}
+.dec ol{margin:0;padding-left:20px} .dec li{margin:4px 0}
+.rec{font-size:11.5px;font-weight:800;background:var(--ok-bg);color:var(--ok);border-radius:999px;padding:1px 8px}
+ul{padding-left:20px} li{margin:4px 0}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · Cupons do balcão e do delivery</strong>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button class="aba" type="button" data-grupo="vista" data-valor="achei">O que achei</button>
+    <button class="aba" type="button" data-grupo="vista" data-valor="balcao">Balcão › Cupons</button>
+    <button class="aba" type="button" data-grupo="vista" data-valor="delivery">Delivery › Cupons</button>
+    <button class="aba" type="button" data-grupo="vista" data-valor="pix">O Pix que volta</button>
+    <button class="aba" type="button" data-grupo="vista" data-valor="via">Na via e no KDS</button>
+    <button class="aba" type="button" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Loja, clientes e valores inventados.</span>
+</header>
+<main>
+
+<section class="vista" id="v-achei">
+  <h1>O que achei</h1>
+  <p class="intro">Sete pontos pedidos pelo dono em 02/01/2027, cada um com o que acontecia e como fica.</p>
+  <table>
+    <thead><tr><th>O ponto</th><th>Como estava</th><th>Como fica</th></tr></thead>
+    <tbody>
+      <tr><td data-r="O ponto"><b>Cupons do balcão</b></td><td data-r="Como estava">As entregas apareciam misturadas com o balcão.</td><td data-r="Como fica">Só balcão, mesa, totem e retirada.</td></tr>
+      <tr><td data-r="O ponto"><b>Senha igual</b></td><td data-r="Como estava">A busca abria a primeira venda que achava com aquela senha.</td><td data-r="Como fica">Mostra todas, com a hora, a origem e o valor, e a pessoa escolhe.</td></tr>
+      <tr><td data-r="O ponto"><b>Cupons do delivery</b></td><td data-r="Como estava">Depois de finalizado, o pedido só se achava no relatório, sem cancelar.</td><td data-r="Como fica">Delivery › Cupons: consultar, reimprimir e cancelar.</td></tr>
+      <tr><td data-r="O ponto"><b>Cancelar pago no Pix</b></td><td data-r="Como estava">O dinheiro voltava sem a tela avisar antes. Na entrega já finalizada, nem voltava.</td><td data-r="Como fica">A tela diz quanto volta e só cancela depois da confirmação. Na finalizada, o valor também volta.</td></tr>
+      <tr><td data-r="O ponto"><b>Senha à meia-noite</b></td><td data-r="Como estava">A conta recomeçava no nº 1 com a noite aberta.</td><td data-r="Como fica">Recomeça às 6h da manhã.</td></tr>
+      <tr><td data-r="O ponto"><b>Adicional em dois lanches</b></td><td data-r="Como estava">"2x X-Salada" com "+ blend": não dizia se era um blend em cada.</td><td data-r="Como fica">"+ 2x blend (1 em cada)", na via, no KDS e nas telas.</td></tr>
+      <tr><td data-r="O ponto"><b>Comprovante do cancelamento</b></td><td data-r="Como estava">Ia para a impressora do papel do caixa. Cancelado pelo cliente ou pelo aplicativo, não saía.</td><td data-r="Como fica">Sai onde sai a via do delivery, em todos os casos, com uma linha própria em Impressão.</td></tr>
+      <tr><td data-r="O ponto"><b>Bebida na via</b></td><td data-r="Como estava">Igual às outras linhas.</td><td data-r="Como fica">Em negrito na via que vai com o entregador.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="vista" id="v-balcao" hidden>
+  <h1>PDV · Balcão › Cupons</h1>
+  <div class="ctls"><span>Mostrar:</span>
+    <button type="button" data-grupo="balcao" data-valor="lista">As últimas vendas</button>
+    <button type="button" data-grupo="balcao" data-valor="igual">A senha que se repete</button>
+    <button type="button" data-grupo="balcao" data-valor="nada">Nenhuma com essa senha</button>
+  </div>
+  <div class="cartao">
+    <div class="busca"><div><label class="campo" for="b1" style="margin-top:0">Buscar por senha/nº</label><input class="inp" id="b1" placeholder="Ex.: 42 ou B-42"></div><button class="bt" type="button">Buscar</button></div>
+  </div>
+  <div class="cartao" data-mostra="balcao:lista">
+    <h3>Últimas vendas (4)</h3>
+    <p class="mini" style="margin:0 0 10px">Balcão, mesa, totem e retirada. As entregas ficam em Delivery › Cupons.</p>
+    <button class="linha" type="button"><span><b>B-44</b> Balcão <i class="chip ok">fechada</i><small>02/01, 21:12 · dinheiro · PDV 1</small></span><span class="val">R$ 38,90</span></button>
+    <button class="linha" type="button"><span><b>D-18</b> Retirada · Cardápio 18 <i class="chip ok">fechada</i><small>02/01, 21:05 · Pix online</small></span><span class="val">R$ 54,90</span></button>
+    <button class="linha" type="button"><span><b>B-43</b> Mesa 7 <i class="chip crit">cancelada</i><small>02/01, 20:51 · crédito · PDV 1</small></span><span class="val riscado">R$ 112,00</span></button>
+    <button class="linha" type="button"><span><b>T-09</b> Totem <i class="chip ok">fechada</i><small>02/01, 20:40 · débito</small></span><span class="val">R$ 29,90</span></button>
+  </div>
+  <div class="cartao" data-mostra="balcao:igual">
+    <div class="busca" style="justify-content:space-between;align-items:center;margin-bottom:10px"><h3 style="margin:0">3 vendas com a senha 42</h3><button class="bt" type="button" data-grupo="balcao" data-valor="lista">Voltar às últimas vendas</button></div>
+    <button class="linha" type="button"><span><b>B-42</b> Balcão <i class="chip ok">fechada</i><small>02/01, 20:31 · dinheiro · PDV 1</small></span><span class="val">R$ 38,90</span></button>
+    <button class="linha" type="button"><span><b>D-42</b> Retirada · iFood 0731 <i class="chip ok">fechada</i><small>02/01, 20:02 · pago no aplicativo</small></span><span class="val">R$ 61,40</span></button>
+    <button class="linha" type="button"><span><b>B-42</b> Mesa 3 <i class="chip ok">fechada</i><small>01/01, 22:17 · crédito · PDV 2</small></span><span class="val">R$ 97,00</span></button>
+    <p class="mini">Quando só uma das vendas é de agora, ela já abre, e as outras continuam na lista.</p>
+  </div>
+  <div class="cartao" data-mostra="balcao:nada"><p style="margin:0">Nenhum cupom com essa senha.</p><p class="mini">Se for de uma entrega, procure em Delivery › Cupons.</p></div>
+</section>
+
+<section class="vista" id="v-delivery" hidden>
+  <h1>Delivery › Cupons</h1>
+  <p class="intro">Os pedidos de entrega, para consultar, reimprimir e cancelar. Os do balcão, da mesa, do totem e da retirada ficam em PDV · Balcão › Cupons.</p>
+  <div class="lado">
+    <div>
+      <div class="ctls" style="margin-bottom:12px"><button type="button" aria-pressed="false">Hoje</button><button type="button" aria-pressed="true">Turno</button><button type="button" aria-pressed="false">Outro dia</button></div>
+      <div class="cartao">
+        <h3>Cupons do delivery · 3 pedidos</h3>
+        <div class="busca" style="margin-bottom:10px"><div><label class="campo" for="b2" style="margin-top:0">Busca</label><input class="inp" id="b2" placeholder="Número, cliente ou bairro"></div></div>
+        <button class="linha" type="button" data-grupo="pedido" data-valor="andamento"><span><b>#57</b> Bianca <i class="chip warn">Em rota</i><small>21:40 · Cardápio · Pago online · Abrir</small></span><span class="val">R$ 55,00</span></button>
+        <button class="linha" type="button" data-grupo="pedido" data-valor="finalizado"><span><b>#51</b> Jorge <i class="chip ok">Finalizado</i><small>20:58 · iFood · Crédito · Abrir</small></span><span class="val">R$ 74,00</span></button>
+        <button class="linha" type="button" data-grupo="pedido" data-valor="cancelado"><span><b>#49</b> Lia <i class="chip crit">Cancelado · 21:02</i><small>20:44 · Cardápio · Débito · Abrir</small></span><span class="val">R$ 32,50</span></button>
+      </div>
+    </div>
+    <div class="cartao" data-mostra="pedido:andamento">
+      <h3>Pedido #57 · 21:40</h3>
+      <p>Bianca · Cardápio, Vila Nova<br>Pago online · <b class="val">R$ 55,00</b> · Em rota</p>
+      <p>2× X-Salada<br><small>+ 2x blend 150gr (1 em cada)</small></p>
+      <p class="mini">"Cancelar" usa o mesmo cancelamento do Painel: o aviso do Pix, o motivo, a senha de quem libera e o destino dos insumos.</p>
+      <div class="bts"><button class="bt" type="button">Fechar</button><button class="bt per" type="button" data-grupo="vista" data-valor="pix">Cancelar</button><button class="bt" type="button">🖨 Reimprimir</button></div>
+    </div>
+    <div class="cartao" data-mostra="pedido:finalizado">
+      <h3>Pedido #51 · 20:58</h3>
+      <p>Jorge · iFood<br>Crédito · <b class="val">R$ 74,00</b> · Finalizado</p>
+      <p class="mini">O pedido finalizado se cancela pela venda dele, como no Balcão. Quem não cancela sozinho pede o cancelamento, e o gerente responde.</p>
+      <div class="bts"><button class="bt" type="button">Fechar</button><button class="bt per" type="button">Cancelar</button><button class="bt" type="button">🖨 Reimprimir</button></div>
+    </div>
+    <div class="cartao" data-mostra="pedido:cancelado">
+      <h3>Pedido #49 · 20:44</h3>
+      <p>Lia · Cardápio<br>Débito · <b class="val">R$ 32,50</b> · Cancelado às 21:02</p>
+      <p>Motivo: endereço fora da área de entrega</p>
+      <div class="bts"><button class="bt" type="button">Fechar</button></div>
+    </div>
+  </div>
+</section>
+
+<section class="vista" id="v-pix" hidden>
+  <h1>Cancelar um pedido pago no Pix online</h1>
+  <p class="intro">O mesmo aviso em toda tela que cancela: Painel, Retirada, Atendimento, Cupons do balcão e Cupons do delivery. O botão vermelho só libera depois da confirmação. Em pedido sem Pix online, o aviso não aparece.</p>
+  <div class="ctls"><span>A tela:</span>
+    <button type="button" data-grupo="pix" data-valor="volta">Pago no Pix</button>
+    <button type="button" data-grupo="pix" data-valor="naoli">Não conseguiu conferir</button>
+    <button type="button" data-grupo="pix" data-valor="nada">Sem Pix online</button>
+  </div>
+  <div class="cartao" style="max-width:520px">
+    <h3>Cancelar o pedido #57</h3>
+    <div class="pix" data-mostra="pix:volta"><p class="t">⚠️ Atenção: R$ 55,00 volta para o cliente</p><p>Ele pagou no Pix online. Ao cancelar, o valor é estornado e volta sozinho para a conta dele. Não dá para desfazer.</p><label><input type="checkbox" data-ciente> Sim, devolver R$ 55,00 ao cliente</label></div>
+    <div class="pix" data-mostra="pix:naoli"><p class="t">⚠️ Atenção: não consegui conferir o pagamento</p><p>Se o cliente pagou no Pix online, ao cancelar o valor é estornado e volta sozinho para a conta dele. Não dá para desfazer.</p><p><button class="bt" type="button" data-grupo="pix" data-valor="volta">Tentar de novo</button></p><label><input type="checkbox" data-ciente> Sim, cancelar mesmo assim</label></div>
+    <label class="campo" for="m1">Motivo</label><input class="inp" id="m1" placeholder="Ex.: cliente desistiu">
+    <label class="campo" for="s1">Senha de quem libera (presidente, gerente ou supervisão)</label><input class="inp" id="s1" autocomplete="off">
+    <div class="bts"><button class="bt" type="button" data-grupo="vista" data-valor="delivery">Voltar</button><button class="bt per" type="button" id="confirmar">Confirmar cancelamento</button></div>
+  </div>
+</section>
+
+<section class="vista" id="v-via" hidden>
+  <h1>Na via e no KDS</h1>
+  <div class="lado">
+    <div><h2 style="margin-top:0">A via que vai com o entregador</h2>
+      <div class="papel">
+        <p class="n">ENTREGA · PEDIDO 57</p><hr>
+        <p>2x X-SALADA</p><p>&nbsp;&nbsp;+ 2X BLEND 150GR (1 EM CADA)</p><p>&nbsp;&nbsp;SEM CEBOLA (NOS 2)</p>
+        <p>1x TRIO X-TUDO</p><p>&nbsp;&nbsp;+ BATATA MÉDIA</p><p class="neg">&nbsp;&nbsp;+ REFRIGERANTE LATA</p>
+        <p class="neg">1x ÁGUA COM GÁS</p><hr><p class="n">PAGO ONLINE · R$ 55,00</p>
+      </div>
+      <p class="mini">A bebida sai em negrito também quando vem dentro do combo.</p></div>
+    <div><h2 style="margin-top:0">O cartão da cozinha</h2>
+      <div class="kds"><p class="it" style="margin:0">2× X-Salada</p><p class="e" style="margin:0">+ 2x blend 150gr (1 em cada)</p><p class="e" style="margin:0">sem Cebola (nos 2)</p><p class="it" style="margin:8px 0 0">1× X-Tudo</p><p class="e" style="margin:0">+ ovo</p></div>
+      <p class="mini">Com um lanche só, a linha fica como era: "+ ovo".</p></div>
+  </div>
+  <h2>O comprovante do cancelamento</h2>
+  <p>Sai na impressora da via do delivery, uma via em cada. Quem quiser outro lugar escolhe em Impressão › Onde cada documento sai, na linha nova "Cancelamento do delivery" (protótipo em <b>regem-impressao-onde-sai.html</b>).</p>
+</section>
+
+<section class="vista" id="v-notas" hidden>
+  <h1>Notas e decisões</h1>
+  <p class="intro">A recomendada vem primeiro, e é a que entrou.</p>
+  <div class="dec"><h3>CU-1 · Onde ficam as entregas</h3><ol><li>Num item próprio, Delivery › Cupons. <span class="rec">recomendada</span></li><li>Num filtro dentro dos cupons do balcão. Continuaria misturando as senhas.</li></ol></div>
+  <div class="dec"><h3>CU-2 · A senha que se repete</h3><ol><li>Mostrar todas as vendas com ela; abrir direto só quando uma única é de agora. <span class="rec">recomendada</span></li><li>Abrir sempre a mais nova. Era o que confundia.</li></ol></div>
+  <div class="dec"><h3>CU-3 · Em que período Delivery › Cupons abre</h3><ol><li>No turno do caixa de entregas; fechado há mais de 6 horas, em "Hoje". <span class="rec">recomendada</span></li><li>Sempre em "Hoje". Depois da meia-noite, esconderia os pedidos da noite.</li></ol></div>
+  <div class="dec"><h3>CU-4 · O aviso do Pix</h3><ol><li>O valor escrito e uma caixa para marcar, que libera o botão. <span class="rec">recomendada</span></li><li>Só uma frase. Passa sem ser lida.</li></ol></div>
+  <div class="dec"><h3>CU-5 · Sem conseguir conferir o pagamento</h3><ol><li>Dizer que não sabe e pedir a confirmação do mesmo jeito. <span class="rec">recomendada</span></li><li>Impedir o cancelamento. Travaria a loja numa queda de internet.</li></ol></div>
+  <div class="dec"><h3>CU-6 · A entrega já finalizada</h3><ol><li>Cancelar pela venda dela, com a devolução no Pix. <span class="rec">recomendada</span></li><li>Não deixar cancelar depois de finalizada.</li></ol></div>
+  <div class="dec"><h3>CU-7 · Quando a senha recomeça</h3><ol><li>Às 6h da manhã, no delivery, no balcão e no totem. <span class="rec">recomendada</span></li><li>Ao abrir o caixa. Dois caixas na mesma noite repetiriam a senha.</li></ol></div>
+  <div class="dec"><h3>CU-8 · O adicional em mais de um lanche</h3><ol><li>Numa linha só, com o total e quantos vão em cada um. <span class="rec">recomendada</span></li><li>Separar os lanches em linhas. A via e o cartão dobrariam de tamanho, e a cozinha perderia a soma.</li></ol></div>
+  <div class="dec"><h3>CU-9 · Onde sai o comprovante do cancelamento</h3><ol><li>Onde sai a via do delivery, com uma linha própria para mudar. <span class="rec">recomendada</span></li><li>Com o papel do caixa do delivery, como era.</li></ol></div>
+  <div class="dec"><h3>CU-10 · Como o Regem sabe o que é bebida</h3><ol><li>Pelo nome impresso. A maior parte vem dentro do combo, com o nome que o aplicativo usa. <span class="rec">recomendada</span></li><li>Pelo cadastro do produto. Deixaria de fora a bebida do combo.</li></ol></div>
+  <h2>Como entra</h2>
+  <ul><li>Uma entrega só, sem migration.</li><li>As telas e o que roda na nuvem valem no dia. A via impressa, a senha e o cancelamento feitos pelo servidor da loja pedem a próxima atualização dele.</li></ul>
+  <h2>Fica de fora</h2>
+  <ul><li>Devolver só parte do valor de um pedido cancelado: a devolução de um item está em regem-estorno-parcial-pix.html.</li><li>Devolver o que foi pago dentro do iFood ou da 99: quem devolve é o aplicativo.</li></ul>
+</section>
+</main>
+<script>
+(() => {
+  const estado = { vista: 'achei', balcao: 'igual', pedido: 'andamento', pix: 'volta' };
+  const aplicar = () => {
+    for (const el of document.querySelectorAll('[data-mostra]')) { const [g, v] = el.dataset.mostra.split(':'); el.hidden = estado[g] !== v; }
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+    const caixa = document.querySelector(`[data-mostra="pix:${estado.pix}"] [data-ciente]`);
+    document.getElementById('confirmar').disabled = !!caixa && !caixa.checked;
+  };
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (!g) return;
+    if (g.dataset.grupo === 'pix') for (const c of document.querySelectorAll('[data-ciente]')) c.checked = false;
+    estado[g.dataset.grupo] = g.dataset.valor;
+    aplicar();
+  });
+  document.addEventListener('change', aplicar);
+  aplicar();
+})();
+</script>
+</body>
+</html>

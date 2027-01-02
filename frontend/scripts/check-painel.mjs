@@ -72,12 +72,15 @@ assert.deepEqual(cinza, hex('#5B6B7B'));
 
 // ── 2) escolhas do item, uma por linha ─────────────────────────────────────────────────────────────────────────
 const tmp = mkdtempSync(join(tmpdir(), 'check-painel-'));
-writeFileSync(
-  join(tmp, 'escolhas-do-item.mjs'),
-  ts.transpileModule(readFileSync(join(src, 'lib', 'escolhas-do-item.ts'), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
-  }).outputText,
-);
+for (const nome of ['escolha-no-item', 'escolhas-do-item'])
+  writeFileSync(
+    join(tmp, `${nome}.mjs`),
+    ts
+      .transpileModule(readFileSync(join(src, 'lib', `${nome}.ts`), 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+      })
+      .outputText.replace("'./escolha-no-item'", "'./escolha-no-item.mjs'"),
+  );
 const { itemComEscolhas } = await import(pathToFileURL(join(tmp, 'escolhas-do-item.mjs')).href);
 rmSync(tmp, { recursive: true, force: true });
 
@@ -86,6 +89,9 @@ assert.deepEqual(itemComEscolhas({ descricao: 'Trio 08', complementos: 'Batata m
   nome: 'Trio 08',
   escolhas: ['+ Batata média', '+ 2x Coca-Cola', 'Sem gelo'],
 });
+// Mais de uma unidade (pedido do dono, 02/01/2027): quantos ao todo e quantos em cada lanche, no canal e no nosso cardápio.
+assert.deepEqual(itemComEscolhas({ descricao: 'X-Salada', quantidade: 2, complementos: 'blend 150gr · Sem gelo' }).escolhas, ['+ 2x blend 150gr (1 em cada)', 'Sem gelo (nos 2)']);
+assert.deepEqual(itemComEscolhas({ descricao: 'X-Burger (2x Bacon, Sem cebola)', quantidade: 3, opcaoIds: ['a', 'b'] }).escolhas, ['+ 6x Bacon (2 em cada)', 'Sem cebola (nos 3)']);
 // Nosso cardápio: as escolhas no fim do nome — só quando o item traz as opções.
 assert.deepEqual(itemComEscolhas({ descricao: 'X-Burger (2x Bacon, Sem cebola)', opcaoIds: ['a', 'b'] }), {
   nome: 'X-Burger',

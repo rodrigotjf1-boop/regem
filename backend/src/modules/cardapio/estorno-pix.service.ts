@@ -28,7 +28,9 @@ import { uuidDeChave } from '../../common/id-deterministico';
 //      tem linha em `pedido_estorno` ganha uma (`pendente`) — uma consulta só, para todas as empresas, com a condição
 //      inteira no `where` (LIC-527) e pelo índice parcial; `pedido_id` único (duas réplicas, uma linha). Encomenda com
 //      sinal fica fora daqui: o sinal pago DEPOIS do cancelamento entra na fila na própria transação que o confirma
-//      (`CardapioService.aprovarPagamento`, FIN-R3-03), e o sinal devolvido aqui vira 'reembolsado'. SEM janela pela data do
+//      (`CardapioService.aprovarPagamento`, FIN-R3-03), e o sinal devolvido aqui vira 'reembolsado'. Desde 02/01/2027, também a
+//      VENDA CANCELADA de um pedido já concluído (Cupons e Delivery › Cupons): o pedido segue "concluído" e quem diz é a venda.
+//      Antes, ninguém devolvia esse Pix. SEM janela pela data do
 //      cancelamento (FIN-R2-19): o cancelamento que chega à nuvem depois de 30 dias entra; o prazo que vale é o do PIX (90
 //      dias do pagamento, conferido na volta) — passou dele, vira um caso para uma pessoa devolver à mão;
 //   2. PEGA A VEZ (`for update skip locked`; `processando` com prazo — a réplica que caiu no meio devolve a vez em 5 min)
@@ -54,6 +56,8 @@ const aConfirmar = (e: any) => !e.protocolo && Number(e.tentativas) >= A_CONFIRM
 /** Dias que a rotina espera o desfecho de um estorno em processamento antes de passar o caso a uma pessoa (`common/prazo-estorno-pix.ts`). */
 export { PRAZO_DO_DESFECHO_DIAS };
 const POR_VOLTA = 20;
+/** De quanto em quanto tempo a rotina procura a venda cancelada de pedido já concluído (caso raro: não precisa ser a cada minuto). */
+const PROCURAR_DEVOLVIDAS_MS = 5 * 60_000;
 
 export type Reembolsador = Pick<CardapioService, 'reembolsarPagamentoTotal' | 'conferirEstorno' | 'estornoJaFeito' | 'valorDevolvido'>;
 
@@ -87,6 +91,24 @@ export class EstornoPixService {
    * (V84) e o pedido que outra spec apaga no meio derruba o `enfileirar` (a chave estrangeira). A rotina chama sem ele: todas as empresas.
    */
   async enfileirar(soDaEmpresa?: string): Promise<number> {
+    let n = await this.porNaFila(sql`from pedido_externo pe where pe.status = 'cancelado'`, sql`pe.cancelado_em`, soDaEmpresa);
+    // A VENDA CANCELADA DE UM PEDIDO JÁ CONCLUÍDO (pedido do dono, 02/01/2027). O pedido com mais de 90 dias fica fora: o Pix não volta
+    // mais, e a loja nem consegue cancelar a venda dele. Pelo `idx_pedido_gateway` (só os pagos por gateway) e a venda pela chave.
+    if (soDaEmpresa || Date.now() - this.devolvidasLidasEm >= PROCURAR_DEVOLVIDAS_MS) {
+      n += await this.porNaFila(
+        sql`from pedido_externo pe join comanda c on c.id = pe.comanda_id and c.tenant_id = pe.tenant_id
+             where pe.status = 'concluido' and c.status = 'cancelada' and pe.criado_em > now() - make_interval(days => ${PRAZO_DEVOLUCAO_PIX_DIAS})`,
+        sql`c.cancelada_em`,
+        soDaEmpresa,
+      );
+      this.devolvidasLidasEm = Date.now();
+    }
+    return n;
+  }
+  private devolvidasLidasEm = 0;
+
+  /** Os pedidos de `deOnde` pagos no Pix online e sem linha de estorno ganham uma. */
+  private async porNaFila(deOnde: SQL, ordem: SQL, soDaEmpresa?: string): Promise<number> {
     const r = this.linhas(
       await this.db.execute(sql`
         insert into pedido_estorno (tenant_id, pedido_id, provedor, valor)
@@ -95,13 +117,13 @@ export class EstornoPixService {
         select pe.tenant_id, pe.id, pe.gateway_provider,
                pe.total - coalesce((select sum(a.valor) from pedido_adicional_pix a
                                      where a.pedido_id = pe.id and a.aplicado_em is not null), 0)
-          from pedido_externo pe
-         where pe.status = 'cancelado' and pe.pago and pe.status_pagamento = 'aprovado' and pe.gateway_payment_id is not null
+          ${deOnde}
+           and pe.pago and pe.status_pagamento = 'aprovado' and pe.gateway_payment_id is not null
            and pe.gateway_provider in (${sql.join(GATEWAYS_DO_PIX.map((g) => sql`${g}`), sql`, `)})
            and pe.sinal_status is null
            and not exists (select 1 from pedido_estorno e where e.pedido_id = pe.id)
            ${daEmpresa(sql`pe.tenant_id`, soDaEmpresa)}
-         order by pe.cancelado_em
+         order by ${ordem}
          limit ${POR_VOLTA}
         on conflict (pedido_id) do nothing
         returning id`),

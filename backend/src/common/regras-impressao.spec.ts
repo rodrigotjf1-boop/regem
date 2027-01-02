@@ -115,6 +115,20 @@ describe('alvosDoDocumento', () => {
     expect(normalizarRegras({ caixa_delivery: 'x' })).toEqual({});
   });
 
+  // Pedido do dono (02/01/2027): "muitos cancelamentos no delivery nao saiu comprovante na impressora".
+  it('cancelamento do delivery: onde sai a via do delivery, uma via em cada; com a lista dele, nela; sem as duas, null', () => {
+    const delivery = { impressoras: [{ id: A, vias: 2 }] };
+    const caixa = { impressoras: [{ id: B, vias: 1 }] };
+    const para = (r: unknown) => alvosDoDocumento(normalizarRegras(r), 'cancelamento_delivery', PDV);
+    expect(para({ delivery, caixa_delivery: caixa })).toEqual([{ id: A, vias: 1 }]); // nunca a do caixa, com a via do delivery escolhida
+    expect(para({ delivery, cancelamento_delivery: { mesmasDoDelivery: true, impressoras: [{ id: B, vias: 1 }] } })).toEqual([{ id: A, vias: 1 }]);
+    expect(para({ delivery, cancelamento_delivery: { mesmasDoDelivery: false, impressoras: [{ id: B, vias: 2 }] } })).toEqual([{ id: B, vias: 2 }]);
+    expect(para({ delivery, cancelamento_delivery: { mesmasDoDelivery: false, impressoras: [] } })).toEqual([{ id: A, vias: 1 }]); // lista vazia não é "não imprime"
+    expect(para({ caixa_delivery: caixa })).toBeNull(); // quem imprime cai na do caixa da REDE (`enfileirarViaCliente`)
+    expect(para({})).toBeNull();
+    expect(lojaDaRegra('cancelamento_delivery', 'loja-a')).toBe('loja-a');
+  });
+
   // ERR-2023 (26/12/2026): a sangria do delivery saía no balcão, porque ia para a lista do "Caixa do delivery".
   it('sangria e suprimento do delivery: onde sai a via do delivery, uma via em cada; sem ela, null — nunca a lista do caixa', () => {
     const delivery = { impressoras: [{ id: A, vias: 2 }] };
@@ -135,6 +149,9 @@ describe('conferirRegras', () => {
     await expect(conferirRegras(db, 'empresa', { caixa_delivery: { impressoras: [{ id: B }] } })).rejects.toThrow(/fora de uso/);
     expect(consultas).toHaveLength(1);
     await expect(conferirRegras(db, 'empresa', { caixa_delivery: { impressoras: [{ id: 'lixo' }] } })).rejects.toThrow('Impressora inválida.');
+    await expect(
+      conferirRegras(db, 'empresa', { cancelamento_delivery: { mesmasDoDelivery: false, impressoras: [{ id: B }] } }),
+    ).rejects.toThrow(/fora de uso/);
   });
 });
 
@@ -160,11 +177,11 @@ describe('o caixa do delivery é da empresa (achado 1)', () => {
 });
 
 describe('o documento do comprovante do cancelamento (achado 2)', () => {
-  it('só o pedido de ENTREGA é do caixa do delivery; retirada, encomenda, consumo no local e totem seguem o caminho de antes', () => {
-    expect(documentoDoCancelamento({ tipo: 'entrega', canal: 'ifood' })).toBe('caixa_delivery');
-    expect(documentoDoCancelamento({ tipo: 'entrega', canal: 'cardapio' })).toBe('caixa_delivery');
-    expect(documentoDoCancelamento({ tipo: null, canal: '99food' })).toBe('caixa_delivery'); // a coluna nasce 'entrega'
-    expect(documentoDoCancelamento({ tipo: ' ENTREGA ', canal: 'manual' })).toBe('caixa_delivery');
+  it('só o pedido de ENTREGA é "Cancelamento do delivery"; retirada, encomenda, consumo no local e totem seguem o caminho de antes', () => {
+    expect(documentoDoCancelamento({ tipo: 'entrega', canal: 'ifood' })).toBe('cancelamento_delivery');
+    expect(documentoDoCancelamento({ tipo: 'entrega', canal: 'cardapio' })).toBe('cancelamento_delivery');
+    expect(documentoDoCancelamento({ tipo: null, canal: '99food' })).toBe('cancelamento_delivery'); // a coluna nasce 'entrega'
+    expect(documentoDoCancelamento({ tipo: ' ENTREGA ', canal: 'manual' })).toBe('cancelamento_delivery');
     expect(documentoDoCancelamento({ tipo: 'retirada', canal: 'ifood' })).toBeUndefined();
     expect(documentoDoCancelamento({ tipo: 'retirada', canal: 'cardapio' })).toBeUndefined();
     expect(documentoDoCancelamento({ tipo: 'consumo_local', canal: '99food' })).toBeUndefined();

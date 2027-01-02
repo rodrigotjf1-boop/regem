@@ -24,7 +24,7 @@ import { GogemAvisoService } from '../gogem/gogem-aviso.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ehGestor } from '../../auth/niveis';
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { perfilEfetivo } from '../delivery/cupom-perfis';
 import { documentoDaVia } from '../delivery/documento-da-via';
@@ -32,7 +32,7 @@ import { blocoDaVia } from '../delivery/pacote-da-via';
 import { dadosDaViaDoDelivery } from '../delivery/via-do-delivery';
 import { recusarSeEstaNaLoja } from '../delivery/pedido-na-loja';
 import { linhasDaViaDoRepetido, marcaAbertaDoPedido } from '../pedido-repetido/pedido-repetido';
-import { ehDoTotem } from '../../common/via-do-pedido';
+import { canalNaVia, ehDoTotem } from '../../common/via-do-pedido';
 import { apelidoNoCupom } from '../../common/nome-no-cupom';
 import { origemDaChaveCW } from '../integracoes/cardapio-web/catalogo-cw';
 import {
@@ -84,11 +84,12 @@ import {
   REGRA_COM_REPETICAO,
   SEPARADOR_ESCOLHAS,
   rotuloDaEscolha,
+  separarEscolhas,
   textoDasEscolhas,
   vezesPorOpcao,
   type Escolha,
 } from '../../common/adicionais';
-import type { DocumentoImpressao } from '../../common/regras-impressao';
+import { documentoDoCancelamento, type DocumentoImpressao } from '../../common/regras-impressao';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import {
   ProducaoPedidoService,
@@ -118,7 +119,9 @@ import { exigirEmVenda, foraDeVendaAqui, recusaForaDeVenda } from '../../common/
 import { TerceiroIndisponivelException } from '../../common/errors/terceiro-indisponivel';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { paraCentavos } from '../../util/dinheiro';
-import { pedidoDeliveryEmAndamento } from './pedido-delivery-da-venda';
+import { ondeCancelar, pedidoDaVenda } from './pedido-delivery-da-venda';
+import { buscarCuponsDoBalcao, origemDaVenda, ultimosCuponsDoBalcao, type CupomDoBalcao } from './cupons-do-balcao';
+import { MENSAGEM_PRAZO_DO_PIX, podeCancelarPagoNoPix } from '../../common/prazo-estorno-pix';
 import { EVENTO_CANCELADOS_NA_BAIXA } from '../delivery/pendencias-turno';
 import { linhaEntra, PEDIDO_EXTERNO, SO_INGREDIENTES, type VendaDaFicha } from '../../common/embalagem-da-ficha';
 import { mesmaEmbalagemDaEmpresa } from '../fichas/fichas-carga';
@@ -2149,6 +2152,19 @@ export class VendasService {
         observacao: it.observacao,
         escolhas, // a via tira da descrição e destaca numa linha própria
       };
+    });
+  }
+
+  /**
+   * Os itens da venda de um pedido de delivery para a TELA (Delivery › Cupons e Relatórios de entrega › Pedidos), pela mesma montagem da
+   * via: `descricao` como está gravada (quem tira um item do pedido lê por ela), `nome` sem a lista de escolhas e `complementos` com
+   * elas. Até 02/01/2027 a tela recebia só a descrição, e os adicionais do pedido do iFood e da 99 não apareciam.
+   */
+  async itensDoPedidoNaTela(tenantId: string, comandaId: string) {
+    const itens = await this.itensDaViaCliente(tenantId, comandaId, await this.pedidoDeCanalDaComanda(tenantId, comandaId));
+    return itens.map(({ itemId, descricao, quantidade, precoUnitario, observacao, complementosTexto, escolhas }) => {
+      const aParte = separarEscolhas(descricao, escolhas);
+      return { id: itemId, descricao, nome: aParte.descricao, complementos: aParte.escolhas ?? complementosTexto, quantidade, precoUnitario, observacao };
     });
   }
 
@@ -4995,29 +5011,18 @@ export class VendasService {
     }
   }
 
-  listarCupons(tenantId: string, limite = 50) {
-    // Inclui 'falha' (pedido de totem que não foi pago — informativo). O join traz
-    // o NOME do equipamento de origem (totem1/pdv1/caixa1) pro card do cupom.
-    return this.db.execute(sql`
-      select c.id, c.senha, c.mesa, c.status, c.total, c.forma,
-             c.fechada_em as "fechadaEm", c.cancelada_em as "canceladaEm",
-             c.aberta_em as "abertaEm",
-             c.motivo_cancelamento as "motivoCancelamento",
-             c.cancelamento_pedido_em as "cancelamentoPedidoEm",
-             e.nome as "equipamentoNome"
-      from comanda c
-      left join equipamento e on e.id = c.origem_equipamento_id
-      where c.tenant_id = ${tenantId} and c.status in ('fechada','cancelada','falha')
-      order by coalesce(c.fechada_em, c.aberta_em) desc
-      limit ${limite}
-    `).then((r: any) => r.rows ?? r);
+  // PDV · Balcão › Cupons: as últimas vendas do balcão, da mesa, do totem e da retirada, da loja em uso (`cupons-do-balcao.ts`). A de
+  // entrega está em Delivery › Cupons (pedido do dono, 02/01/2027). Inclui 'falha' (pedido de totem que não foi pago — informativo).
+  listarCupons(tenantId: string, unidadeId: string | null = null, limite = 50): Promise<CupomDoBalcao[]> {
+    return ultimosCuponsDoBalcao(this.db, tenantId, unidadeId, limite);
   }
 
   // O cupom, e — se for venda de um pedido de delivery ainda em andamento — o pedido: a tela troca o "Cancelar venda"
   // pelo caminho do painel do delivery (o servidor recusa o cancelamento por aqui de qualquer jeito).
   async getCupom(tenantId: string, id: string) {
     const c: any = await this.getComanda(tenantId, id);
-    const ped = await pedidoDeliveryEmAndamento(this.db, tenantId, id);
+    const ligado = await pedidoDaVenda(this.db, tenantId, id);
+    const ped = ligado?.emAndamento ? { id: ligado.id, rotulo: ligado.rotulo, canal: ligado.canal, status: ligado.status, tipo: ligado.tipo } : null;
     // Quem pediu o cancelamento em aberto (mig 626), pelo nome: quem autoriza sabe com quem falar.
     const [pediu] = c.cancelamentoPedidoPorId
       ? await this.db
@@ -5030,22 +5035,32 @@ export class VendasService {
       ...c,
       cancelamentoPedidoPorNome: pediu?.nome ?? null,
       pedidoDelivery: ped,
+      origem: origemDaVenda(c, ligado?.tipo), // "Balcão", "Mesa 3", "Retirada", "Delivery": como a tela chama a venda
+      // O que o cancelamento devolve ao cliente pelo Pix, e o pago no aplicativo do canal (que só o aplicativo devolve).
+      voltaNoPix: c.status === 'fechada' ? ligado?.voltaNoPix ?? null : null,
+      pagoNoApp: ligado?.pagoNoApp ? ligado.rotulo : null,
       taxaNaVia: taxaNaVia(c.total, c.taxaServicoPct, c.itens),
     };
   }
 
-  // Busca um cupom pela SENHA (nº que o operador enxerga) — pega o mais recente.
-  async buscarCupomPorSenha(tenantId: string, senha: number) {
-    const n = Number(senha);
-    if (!Number.isFinite(n)) throw new BadRequestException('Senha inválida.');
-    const [c] = await this.db
-      .select({ id: comanda.id })
-      .from(comanda)
-      .where(and(eq(comanda.tenantId, tenantId), eq(comanda.senha, n)))
-      .orderBy(desc(comanda.abertaEm))
-      .limit(1);
-    if (!c) throw new NotFoundException('Nenhum cupom com essa senha.');
+  // As vendas do balcão com a senha digitada ("42", "B-42"), TODAS as que a têm, a mais nova primeiro: a tela mostra a lista quando há
+  // mais de uma (pedido do dono, 02/01/2027: "quando as senhas são as mesmas no filtro abre a primeira que encontra").
+  async buscarCupons(tenantId: string, unidadeId: string | null, senha: unknown): Promise<CupomDoBalcao[]> {
+    const achados = await buscarCuponsDoBalcao(this.db, tenantId, unidadeId, senha);
+    if (!achados.length) throw new NotFoundException('Nenhum cupom do balcão com essa senha. Se for pedido de entrega, procure em Delivery › Cupons.');
+    return achados;
+  }
+
+  // O formato de antes (um cupom só, o mais novo): a tela aberta antes da atualização ainda pede assim.
+  async buscarCupomPorSenha(tenantId: string, unidadeId: string | null, senha: unknown) {
+    const [c] = await this.buscarCupons(tenantId, unidadeId, senha);
     return this.getCupom(tenantId, c.id);
+  }
+
+  /** Quem só tem a área "Delivery" mexe só na venda de pedido de ENTREGA (Delivery › Cupons); a do balcão continua com o balcão. */
+  async exigirVendaDeEntrega(tenantId: string, comandaId: string): Promise<void> {
+    const p = await pedidoDaVenda(this.db, tenantId, comandaId);
+    if (p?.tipo !== 'entrega') throw new ForbiddenException('Seu perfil de acesso cancela só venda de pedido de entrega. Esta é do balcão.');
   }
 
   // Configuração do presidente/C&O: se o cancelamento é livre para o atendente.
@@ -5311,13 +5326,16 @@ export class VendasService {
         throw new BadRequestException(
           c.status === 'cancelada' ? 'Já cancelado.' : 'Só cancela venda fechada.',
         );
-      const ped = await pedidoDeliveryEmAndamento(tx, tenantId, comandaId);
-      if (ped)
+      const ped = await pedidoDaVenda(tx, tenantId, comandaId);
+      if (ped?.emAndamento)
         throw new ConflictException({
           code: 'PEDIDO_DE_DELIVERY',
           pedidoId: ped.id,
-          message: `Esta venda é do pedido de delivery ${ped.rotulo}, que ainda está em andamento. Cancele em Delivery › Painel (botão CANCELAR): lá o cancelamento avisa o canal e devolve o cashback e os pontos do cliente.`,
+          message: `Esta venda é do pedido de delivery ${ped.rotulo}, que ainda está em andamento. Cancele em ${ondeCancelar(ped)}: lá o cancelamento avisa o canal e devolve o cashback e os pontos do cliente.`,
         });
+      // O pedido concluído pago no Pix: o cancelamento devolve o valor (`estorno-pix.service.ts`), e o Pix só volta até 90 dias depois.
+      if (ped?.voltaNoPix != null && !podeCancelarPagoNoPix(ped.criadoEm)) throw new BadRequestException(MENSAGEM_PRAZO_DO_PIX);
+      const daEntrega = ped?.tipo === 'entrega';
       cancelada = c;
       motivo = dto.motivo || c.cancelamentoPedidoMotivo || undefined;
 
@@ -5325,11 +5343,12 @@ export class VendasService {
       // `null` e procurava um caixa SEM terminal, que não existe quando o PDV abre o caixa no
       // terminal pareado: todo cancelamento respondia "Abra o caixa" (reproduzido set/2026).
       // Sem terminal (gestor pelo navegador) → o caixa aberto da LOJA da venda.
-      let sessaoId = await this.sessaoAbertaId(tx, tenantId, terminalId, {
-        id: atorId,
-        categoria: atorPerfil,
-      });
-      if (!sessaoId && !terminalId) {
+      // A venda de pedido de ENTREGA nunca passou pelo caixa do balcão (o pago no aplicativo ou no Pix, nem pelo do delivery): o estorno
+      // vai ao caixa de onde a entrada veio (`caixaDoEstorno`), como no cancelamento do painel — sem exigir um caixa do balcão aberto.
+      let sessaoId: string | null | undefined = daEntrega
+        ? undefined
+        : await this.sessaoAbertaId(tx, tenantId, terminalId, { id: atorId, categoria: atorPerfil });
+      if (!daEntrega && !sessaoId && !terminalId) {
         const [s] = await tx
           .select({ id: caixaSessao.id })
           .from(caixaSessao)
@@ -5346,8 +5365,7 @@ export class VendasService {
           .for('share'); // o estorno não cai num caixa que fecha no meio (C-01)
         sessaoId = s?.id ?? null;
       }
-      if (!sessaoId)
-        throw new BadRequestException('Abra o caixa para cancelar a venda.');
+      if (!daEntrega && !sessaoId) throw new BadRequestException('Abra o caixa para cancelar a venda.');
 
       // A venda volta ao estoque por inteiro (entrada inversa de cada saída de venda); na PERDA, os itens marcados saem
       // de novo logo abaixo, como desperdício — o CMV conta como perda, e Estoque › Desperdício mostra.
@@ -5397,7 +5415,7 @@ export class VendasService {
       }
 
       // Estorna o caixa: TODOS os lançamentos de entrada da venda, cada um na sua forma,
-      // no caixa aberto (sessaoId).
+      // no caixa aberto (sessaoId) — ou, na entrega (`undefined`), no de onde cada um veio.
       await this.estornarLancamentos(tx, tenantId, comandaId, sessaoId, 'Estorno · cancelamento venda', atorId);
       // Venda fechada no ponto do salão com o valor ainda com o garçom (D-02): o acerto pendente sai da fila e não pode
       // mais entrar no caixa. O acerto já baixado tem a entrada no caixa, e ela foi estornada logo acima.
@@ -5515,6 +5533,15 @@ export class VendasService {
       const ator = await nomeDe(atorId);
       // O cancelamento que alguém PEDIU (mig 626): o atendente é quem pediu; quem autorizou é quem cancelou.
       const pediu = c?.cancelamentoPedidoEm ? await nomeDe(c.cancelamentoPedidoPorId) : undefined;
+      // A venda de um pedido de canal que já tinha terminado (Delivery › Cupons): o papel leva o canal e o número do pedido, e a
+      // entrega sai onde sai o "Cancelamento do delivery" (02/01/2027).
+      const [ped] = c?.id
+        ? await this.db
+            .select({ tipo: pedidoExterno.tipo, canal: pedidoExterno.canal, displayId: pedidoExterno.displayId, numero: pedidoExterno.numero })
+            .from(pedidoExterno)
+            .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.comandaId, c.id), notInArray(pedidoExterno.canal, ['totem', 'gogem'])))
+            .limit(1)
+        : [];
       return await this.producao.imprimirCupomCaixa(
         tenantId,
         c?.unidadeId ?? null,
@@ -5525,6 +5552,7 @@ export class VendasService {
           senha: c?.senha ?? null,
           senhaPrefixo: c?.senhaPrefixo ?? null,
           mesa: c?.mesa ?? null,
+          ...(ped ? { ...canalNaVia(ped.canal, ped.displayId, ped.numero), pedidoRegem: ped.numero != null ? `#${ped.numero}` : undefined } : {}),
           motivo: d.motivo || undefined,
           atendente: pediu ?? ator,
           autorizadoPor: d.liberou ?? (ehGestor(atorPerfil) ? ator : 'cancelamento liberado para o caixa'),
@@ -5532,6 +5560,7 @@ export class VendasService {
           totalGeral: c?.total != null ? Number(c.total) : undefined,
         },
         c?.id ?? null,
+        ped ? { documento: documentoDoCancelamento(ped) } : undefined,
       );
     } catch (e: any) {
       this.logger.warn(`venda ${c?.id}: o comprovante do cancelamento não saiu (${e?.message ?? e})`);

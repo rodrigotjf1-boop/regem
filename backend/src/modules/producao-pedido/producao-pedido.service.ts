@@ -22,6 +22,7 @@ import {
   escolhasDoCanalQueFaltam,
   escolhasDoTexto,
   linhasDasEscolhas,
+  textoDasEscolhasNoItem,
   SEPARADOR_ESCOLHAS,
   separarEscolhas,
   textoDasEscolhas,
@@ -41,6 +42,7 @@ import { inicioDoPreparo, preparoDoTipo } from '../../common/pedido-agendado';
 import { ehCanceladoPeloCliente } from '../../common/cancelamento-pelo-cliente';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { taxaNaVia } from '../../common/taxa-na-via';
+import { bebidasDoItem } from '../../common/bebida-na-via';
 import { caixaAltaNaVia, textoNaVia } from '../../common/texto-na-via';
 import {
   MARCA_DO_RECADO,
@@ -101,8 +103,9 @@ import { VERSAO_DO_TRABALHO, ehDeEtiqueta, etiquetaDeTeste, listaDeFilasDoWindow
 import { RETRATO_DO_PAINEL, lerFilaRecente, lerTotaisDaFila } from './fila-do-painel';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { dataHoraNoFuso, hojeISO, horaNoFuso } from '../../common/data';
+import { comecoDoExpediente, expedienteDeHoje, INICIO_DO_EXPEDIENTE_SQL } from '../../common/expediente';
 import { ehServidorLocal } from '../../common/modo';
-import { FUSO_SQL, instanteDe } from '../../common/fuso-sql';
+import { instanteDe } from '../../common/fuso-sql';
 import { SONS_DO_ALTERADO, SOM_DO_ALTERADO_PADRAO, type SomDoAlterado } from '../pedido-alterado/pedido-alterado';
 import { logisticaDasComandas } from '../delivery/logistica-canal';
 import { ChegadaService } from '../chegada/chegada.service';
@@ -1811,7 +1814,7 @@ export class ProducaoPedidoService {
       // Item do combo, adicional e observação em CAIXA ALTA (16/11/2026).
       for (const c of it.combo ?? []) l.push(`  - ${caixaAltaNaVia(c)}`);
       // Cada escolha na sua linha, recuada e em negrito: no combo, a batata e a bebida não passam batidas.
-      for (const e of linhasDasEscolhas(escolhas)) l.push(`@B   ${caixaAltaNaVia(e)}`);
+      for (const e of linhasDasEscolhas(escolhas, it.quantidade)) l.push(`@B   ${caixaAltaNaVia(e)}`);
       if (it.observacao) l.push(`  ** OBS: ${caixaAltaNaVia(it.observacao)}`);
     }
     // Pedido completo: o que sai em outro lugar, pequeno e só a linha do item (sem complemento nem observação — é para a
@@ -1880,7 +1883,7 @@ export class ProducaoPedidoService {
       for (const it of dados.itens) {
         const sub = Number(it.precoUnitario) * Number(it.quantidade);
         l.push(`${Number(it.quantidade)}x ${textoNaVia(it.descricao)}`);
-        if (it.complementosTexto && on('mostrarComplementos')) l.push(`   ${textoNaVia(it.complementosTexto)}`);
+        if (it.complementosTexto && on('mostrarComplementos')) l.push(`   ${textoNaVia(textoDasEscolhasNoItem(it.complementosTexto, it.quantidade))}`);
         if (on('mostrarValoresItem')) l.push(`   ${money(sub)}`);
       }
       l.push(linha);
@@ -2168,16 +2171,22 @@ export class ProducaoPedidoService {
         const fComp = c.comp ? estilo(c.alinhamento, !!c.comp.negrito, !!c.comp.mini, escOf(c.comp)) : fNome;
         const fObs = c.obs ? estilo(c.alinhamento, !!c.obs.negrito, !!c.obs.mini, escOf(c.obs)) : fNome;
         const put = (f: string, t: string) => out.push(f ? `@${f} ${t}` : t);
+        // A bebida em negrito na via que vai com o entregador (pedido do dono, 02/01/2027), no tamanho que a loja escolheu para a linha.
+        const fNomeBebida = estilo(c.alinhamento, true, !!c.mini, escOf(c));
+        const fCompBebida = c.comp ? estilo(c.alinhamento, true, !!c.comp.mini, escOf(c.comp)) : fNomeBebida;
         out.push(sep);
         for (const it of dados.itens ?? []) {
           // Os adicionais numa linha própria, no estilo deles; os itens do combo logo abaixo do combo.
           const { descricao, escolhas } = itemNaVia(it);
+          const combo: string[] = Array.isArray(it.combo) ? it.combo : [];
+          const linhas = linhasDasEscolhas(escolhas, it.quantidade);
+          const bebida = dados.destacarBebidas ? bebidasDoItem(descricao, combo, linhas) : null;
           // O item que entrou numa alteração do pedido (mig 362) sai marcado — na cozinha e na via do entregador.
-          put(fNome, `${Number(it.quantidade)}x ${textoNaVia(descricao)}${it.novo ? MARCA_NOVO : ''}`);
+          put(bebida?.nome ? fNomeBebida : fNome, `${Number(it.quantidade)}x ${textoNaVia(descricao)}${it.novo ? MARCA_NOVO : ''}`);
           // Item do combo, adicional e observação em CAIXA ALTA (16/11/2026) — o nome do produto fica como está.
-          for (const c of Array.isArray(it.combo) ? it.combo : []) put(fComp, `   - ${caixaAltaNaVia(c)}`);
+          combo.forEach((c, k) => put(bebida?.combo[k] ? fCompBebida : fComp, `   - ${caixaAltaNaVia(c)}`));
           // Uma escolha por linha (pedido do dono, 28/10/2026): no combo, a batata e a bebida cada uma na sua.
-          for (const e of linhasDasEscolhas(escolhas)) put(fComp, `   ${caixaAltaNaVia(e)}`);
+          linhas.forEach((e, k) => put(bebida?.escolhas[k] ? fCompBebida : fComp, `   ${caixaAltaNaVia(e)}`));
           if (it.observacao) put(fObs, `   OBS: ${caixaAltaNaVia(it.observacao)}`);
           if (dados.mostrarValoresItem) put(fNome, `   ${money(Number(it.precoUnitario) * Number(it.quantidade))}`);
         }
@@ -2232,7 +2241,7 @@ export class ProducaoPedidoService {
     if (ctx.senha) l.push(`>>> ${senhaNaVia(ctx.senha, ctx.senhaPrefixo)} <<<`);
     else if (numero) l.push(`>>> #${numero} <<<`);
     l.push(`${Number(it.quantidade)}x ${textoNaVia(it.descricao)}`);
-    if (it.complementosTexto) l.push(caixaAltaNaVia(it.complementosTexto));
+    if (it.complementosTexto) l.push(caixaAltaNaVia(textoDasEscolhasNoItem(it.complementosTexto, it.quantidade)));
     if (it.observacao) l.push(`OBS: ${caixaAltaNaVia(it.observacao)}`);
     return l.join('\n');
   }
@@ -2417,7 +2426,10 @@ export class ProducaoPedidoService {
         if (!printers.length) return { enfileirados: 0, aviso: AVISO_DA_RETIRADA_SEM_PDV, impressoras: [] };
       }
       const doPdv = opcoes.documento === 'balcao' && regras.balcao?.pdv ? (await doTerminal(opcoes.terminalDoPdv ?? terminalId))[0]?.id ?? null : null;
-      const alvos = soNoPdv ? null : alvosDoDocumento(regras, opcoes.documento, doPdv);
+      let alvos = soNoPdv ? null : alvosDoDocumento(regras, opcoes.documento, doPdv);
+      // O comprovante do cancelamento na loja que só escolheu o "Caixa do delivery": continua saindo lá, como saía até 02/01/2027.
+      if (!alvos && opcoes.documento === 'cancelamento_delivery')
+        alvos = alvosDoDocumento(await regrasDaLoja(this.db, tenantId, lojaDaRegra('caixa_delivery', unidadeId)), 'caixa_delivery', null);
       if (alvos) {
         const achadas: Imp[] = await this.db
           .select(cols)
@@ -3654,7 +3666,7 @@ export class ProducaoPedidoService {
     return { ok: true };
   }
 
-  // Nº sequencial de exibição por unidade/dia (reinicia a cada dia).
+  // Nº sequencial de exibição por unidade e expediente (recomeça às 6h da manhã, não à meia-noite — `common/expediente.ts`).
   private async proximoNumero(
     tx: any,
     tenantId: string,
@@ -3668,12 +3680,12 @@ export class ProducaoPedidoService {
     );
     // O "dia" é o da OPERAÇÃO (fuso escrito na consulta — ERR-120): com `criado_em::date = current_date` a nuvem (sessão
     // UTC) zerava a numeração às 21h de Brasília e o servidor da loja contava outro dia (auditoria do KDS, 11/11/2026).
-    // Desde o começo do dia no fuso da operação, como intervalo (o índice por data serve).
+    // Desde o começo do expediente (6h) no fuso da operação, como intervalo (o índice por data serve).
     const r: any = await tx.execute(sql`
       select coalesce(max(numero), 0) + 1 as n
       from producao_pedido
       where tenant_id = ${tenantId}
-        and criado_em >= (((now() at time zone ${FUSO_SQL})::date)::timestamp at time zone ${FUSO_SQL})
+        and criado_em >= ${INICIO_DO_EXPEDIENTE_SQL}
         and unidade_id is not distinct from ${unidadeId ?? null}
     `);
     return Number((r.rows ?? r)[0].n) || 1;
@@ -3693,9 +3705,12 @@ export class ProducaoPedidoService {
     unidadeId?: string | null,
     prefixo: string = PREFIXO_BALCAO,
   ): Promise<number> {
+    // O dia de TRABALHO (6h às 6h, no fuso da loja), nunca UTC nem o dia do calendário: a senha virava à meia-noite, no meio do turno
+    // (pedido do dono, 02/01/2027). O contador que nasce de madrugada já nasce no expediente da noite.
+    const hoje = expedienteDeHoje();
     await tx.execute(sql`
-      insert into senha_contador (tenant_id, unidade_id, prefixo)
-      values (${tenantId}, ${unidadeId ?? null}, ${prefixo})
+      insert into senha_contador (tenant_id, unidade_id, prefixo, ultimo_reset)
+      values (${tenantId}, ${unidadeId ?? null}, ${prefixo}, ${hoje}::date)
       on conflict (tenant_id, coalesce(unidade_id, '00000000-0000-0000-0000-000000000000'::uuid), prefixo)
       do nothing
     `);
@@ -3710,7 +3725,6 @@ export class ProducaoPedidoService {
       for update
     `);
     const row = (cur.rows ?? cur)[0];
-    const hoje = hojeISO(); // dia da OPERAÇÃO (fuso da loja), nunca UTC
     // O período vem do ajuste do KDS (loja → empresa; sincroniza, mig 332); o do contador só vale sem ajuste.
     const periodo = await this.periodoSenhaDe(tx, tenantId, unidadeId ?? null, row.periodo);
     const reset = this.precisaReset(periodo, row.ultimoReset, hoje);
@@ -3721,11 +3735,13 @@ export class ProducaoPedidoService {
     // dia. Os cartões e as vendas sincronizam: o número sai acima do maior já usado no período nesta loja e nesta origem,
     // como a série fiscal se refaz pelo maior número emitido. Sobra só a janela do sync (até ~1 min antes da queda).
     const maior = await this.maiorSenhaUsada(tx, tenantId, unidadeId ?? null, prefixo, this.inicioDoPeriodoDaSenha(periodo, hoje));
+    // Zerado depois da meia-noite pela versão de antes, o contador diz "amanhã": volta ao expediente de agora, para zerar às 6h.
+    const marcar = reset || String(row.ultimoReset ?? '') > hoje;
     const valor = Math.max((reset ? 0 : Number(row.valor)) + 1, maior + 1);
     await tx.execute(sql`
       update senha_contador
       set valor = ${valor},
-          ultimo_reset = ${reset ? sql`${hoje}::date` : sql`ultimo_reset`},
+          ultimo_reset = ${marcar ? sql`${hoje}::date` : sql`ultimo_reset`},
           updated_at = now()
       where id = ${row.id}
     `);
@@ -3733,7 +3749,7 @@ export class ProducaoPedidoService {
   }
 
   /**
-   * O dia (da operação, 'AAAA-MM-DD') em que começa o período da senha: o dia, a segunda-feira da semana ou — no "nunca",
+   * O dia de trabalho ('AAAA-MM-DD', das 6h às 6h) em que começa o período da senha: o dia, a segunda-feira da semana ou — no "nunca",
    * que não zera — dois dias atrás (a janela de uma queda do servidor da loja; mais longe que isso o contador desta
    * máquina já passou do que o outro lado usou).
    */
@@ -3755,7 +3771,7 @@ export class ProducaoPedidoService {
    * todos os números altos dos dias anteriores.
    */
   private async maiorSenhaUsada(tx: any, tenantId: string, unidadeId: string | null, prefixo: string, inicio: string): Promise<number> {
-    const desde = instanteDe(inicio);
+    const desde = instanteDe(comecoDoExpediente(inicio));
     const r: any = await tx.execute(sql`
       select greatest(
         (select max(senha) from (

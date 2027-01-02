@@ -101,7 +101,7 @@ describe('via do delivery — dados do pedido e impressão', () => {
         '@BSD Centro',
         '@BSD Ref: portão azul',
         '2x Lanche Fictício', // a lista do cardápio sai da descrição...
-        '@B    + 2X BACON', // ...e vira a linha do adicional, em negrito
+        '@B    + 4X BACON (2 EM CADA)', // ...e vira a linha do adicional, em negrito
         '@B    OBS: BEM GELADO',
         'Entrega: R$ 6,00',
         'Desconto: -R$ 2,00',
@@ -218,6 +218,26 @@ describe('via do delivery — dados do pedido e impressão', () => {
     expect(i).toBeGreaterThan(-1);
     expect(linhas.slice(i + 1, i + 3)).toEqual(['@B    + BATATA MÉDIA', '@B    + COCA-COLA LATA']); // em caixa alta (16/11/2026)
     expect(linhas).toContain('@C iFood 6214'); // sem senha no pedido, o canal fica na linha dele
+  });
+
+  it('a bebida em negrito e o adicional com a conta, no modelo da loja sem negrito nos itens (02/01/2027)', () => {
+    const daLoja = perfilEfetivo('entregador', { campos: [{ key: 'itens', negrito: false, visivel: true, alinhamento: 'esquerda' }] });
+    const doPedido = [
+      { quantidade: 1, descricao: 'Trio 01 + Batata + Refri Lata', precoUnitario: 30, complementosTexto: 'SPRITE - LATA 350ML · BATATA FRITA - GRANDE' },
+      { quantidade: 2, descricao: 'X-Salada', precoUnitario: 20, complementosTexto: 'blend 150gr · sem Cebola' },
+      { quantidade: 2, descricao: 'Coca lata', precoUnitario: 6 },
+    ];
+    const linhas = producao.renderCupomPerfil(daLoja, dadosDaViaDoDelivery(pedido(), doPedido)).split('\n');
+    const da = (t: string) => linhas.find((l) => l.includes(t));
+    expect(da('SPRITE')).toBe('@B    + SPRITE - LATA 350ML');
+    expect(da('2x Coca lata')).toBe('@B 2x Coca lata');
+    // O resto do pedido segue sem negrito: é o contraste que faz a bebida aparecer.
+    expect(da('BATATA FRITA')).toBe('   + BATATA FRITA - GRANDE');
+    expect(da('1x Trio 01')).toBe('1x Trio 01 + Batata + Refri Lata');
+    expect(da('BLEND')).toBe('   + 2X BLEND 150GR (1 EM CADA)');
+    expect(da('CEBOLA')).toBe('   SEM CEBOLA (NOS 2)');
+    // A via de produção e a do balcão não mudam de negrito: quem pede o destaque é a via do delivery.
+    expect(producao.renderCupomPerfil(daLoja, { itens: doPedido }).split('\n')).toContain('2x Coca lata');
   });
 
   it('via de produção de quem nunca editou o modelo: "PEDIDO #10", o canal embaixo, a senha pequena e o combo uma escolha por linha', () => {

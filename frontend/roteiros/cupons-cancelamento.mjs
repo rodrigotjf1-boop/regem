@@ -8,6 +8,8 @@
 //  • o gerente: o aviso no topo do app em outra tela, a lista no alto de Cupons com quem pediu e o motivo, "Autorizar e cancelar a
 //    venda" e "Recusar o pedido"; a lista que não carregou diz isso, com "Tentar de novo";
 //  • o presidente e o "Buscar / cancelar cupom" do Balcão com o mesmo bloco;
+//  • a senha que se repete (pedido do dono, 02/01/2027): a busca mostra todas as vendas com ela, a pessoa escolhe, e volta à lista;
+//    a que é só uma abre direto; e a retirada paga no Pix online só cancela depois da confirmação de que o valor volta ao cliente;
 //  • nada rola para o lado, nenhum texto vaza, nenhum erro de script.
 import { comALojaEscolhida, responder, tokenFalso, umaLinha } from './comum.mjs';
 
@@ -19,7 +21,7 @@ const MOTIVO = 'O cliente desistiu depois de pagar e pediu o dinheiro de volta';
 const venda = (id, senha, extra = {}) => ({
   id, senha, senhaPrefixo: null, mesa: null, status: 'fechada', total: '38.90', forma: 'dinheiro', fechadaEm: ha(12), abertaEm: ha(20), canceladaEm: null,
   motivoCancelamento: null, equipamentoNome: 'PDV ATENDIMENTO 2', cancelamentoPedidoEm: null, cancelamentoPedidoPorId: null, cancelamentoPedidoMotivo: null,
-  cancelamentoPedidoPorNome: null, pedidoDelivery: null, taxaNaVia: null,
+  cancelamentoPedidoPorNome: null, pedidoDelivery: null, taxaNaVia: null, origem: 'balcao', canal: null, pedidoNumero: null, recente: true, voltaNoPix: null,
   itens: [{ id: `i-${id}`, descricao: 'TRIO X-Tudo de Teste', quantidade: '1', precoUnitario: '38.90', complementosTexto: '+ Bacon' }], ...extra,
 });
 const PEDIDA = { cancelamentoPedidoEm: ha(4), cancelamentoPedidoPorId: 'ana', cancelamentoPedidoMotivo: MOTIVO, cancelamentoPedidoPorNome: 'Ana de Teste' };
@@ -42,7 +44,8 @@ const medir = (page) =>
     return achados;
   });
 
-export default async function roteiroCuponsCancelamento({ nav, base, ok, foto, larguras }) {
+export default async function roteiroCuponsCancelamento({ nav, base, ok, foto: lugarDaFoto, larguras }) {
+  const foto = (page, nome) => page.screenshot({ path: lugarDaFoto(`${nome}.png`) });
   /** `S`: o estado do servidor de mentira — as vendas, as chamadas de escrita e o que ele deve recusar. */
   async function abrir(caminho, w, quem, S) {
     S.chamadas = [];
@@ -72,8 +75,9 @@ export default async function roteiroCuponsCancelamento({ nav, base, ok, foto, l
         })));
       }
       if (p === '/vendas/cupons/busca') {
-        const v = S.vendas.find((x) => String(x.senha) === u.searchParams.get('senha'));
-        return v ? responder(route, v) : responder(route, { statusCode: 404, message: 'Nenhum cupom com essa senha.' }, 404);
+        // A tela nova pede a lista (`lista=1`), com todas as vendas daquela senha.
+        const achadas = u.searchParams.get('lista') === '1' ? S.vendas.filter((x) => String(x.senha) === u.searchParams.get('senha')) : [];
+        return achadas.length ? responder(route, achadas) : responder(route, { statusCode: 404, message: 'Nenhum cupom com essa senha.' }, 404);
       }
       const acao = p.match(/^\/vendas\/(?:cupons|comandas)\/([^/]+)(?:\/(.+))?$/);
       const v = acao && S.vendas.find((x) => x.id === acao[1]);
@@ -194,6 +198,41 @@ export default async function roteiroCuponsCancelamento({ nav, base, ok, foto, l
       ok(!erros.length, `${w}: gerente sem erro de script (${umaLinha(erros.join('; '))})`);
       await ctx.close();
     }
+    // ── Duas vendas com a mesma senha, e a retirada paga no Pix online ──
+    {
+      const S = { vendas: [venda('v1', 42), venda('v2', 42, { origem: 'retirada', canal: 'Cardápio', pedidoNumero: '318', equipamentoNome: null, total: '54.90', voltaNoPix: 54.9 }), venda('v3', 43)] };
+      const { ctx, page, erros } = await abrir('/cupons', w, GIL, S);
+      ok(await aparece(page.getByText('Balcão, mesa, totem e retirada. As entregas ficam em Delivery › Cupons.')), `${w}: a tela diz onde estão as entregas`);
+      await page.getByLabel('Buscar por senha/nº').fill('42');
+      await botao(page, 'Buscar').click();
+      ok(await aparece(page.getByText('2 vendas com a senha 42')), `${w}: a senha repetida mostra as duas vendas`);
+      ok((await botao(page, 'fechar').count()) === 0, `${w}: e nenhuma abre sozinha`);
+      const busca = await medir(page);
+      ok(!busca.length, `${w}: a lista da busca não rola nem vaza (${umaLinha(busca.join('; '))})`);
+      if (w === 375) await foto(page, 'mesma-senha-375');
+      await page.locator('main button', { hasText: 'Retirada · Cardápio 318' }).first().click();
+      const aviso = page.locator('[data-aviso-do-pix]');
+      ok(await aparece(aviso.getByText('volta para o cliente')), `${w}: paga no Pix online, a venda avisa que o valor volta`);
+      ok(limpo(await aviso.innerText()).includes('Atenção: R$ 54,90 volta para o cliente'), `${w}: com o valor (${umaLinha(await aviso.innerText())})`);
+      ok(await botao(page, 'Cancelar venda (estornar)').isDisabled(), `${w}: sem a confirmação, o botão não cancela`);
+      const pago = await medir(page);
+      ok(!pago.length, `${w}: o aviso do Pix não rola nem vaza (${umaLinha(pago.join('; '))})`);
+      if (w === 375 || w === 1280) await foto(page, `pix-${w}`);
+      await page.getByLabel('Sim, devolver R$ 54,90 ao cliente').check();
+      await botao(page, 'Cancelar venda (estornar)').click();
+      ok(await aparece(page.getByText('Últimas vendas (3)')), `${w}: cancelada, volta à lista das últimas vendas`);
+      ok(S.chamadas.length === 1 && S.chamadas[0][0] === 'cancelar' && S.chamadas[0][1] === 'v2', `${w}: só a venda escolhida foi cancelada`);
+      await page.getByLabel('Buscar por senha/nº').fill('43');
+      await botao(page, 'Buscar').click();
+      ok(await aparece(botao(page, 'fechar')), `${w}: a senha de uma venda só abre direto`);
+      ok((await aviso.count()) === 0, `${w}: sem Pix online, o aviso não aparece`);
+      await botao(page, 'fechar').click();
+      ok(await aparece(page.getByText('1 venda com a senha 43')), `${w}: e a lista diz que é uma só`);
+      await botao(page, 'Voltar às últimas vendas').click();
+      ok(await aparece(page.getByText('Últimas vendas (3)')), `${w}: volta às últimas vendas`);
+      ok(!erros.length, `${w}: a busca sem erro de script (${umaLinha(erros.join('; '))})`);
+      await ctx.close();
+    }
   }
 
   // ── A lista que não carregou, o cancelamento liberado e o "Buscar / cancelar cupom" do Balcão ──
@@ -227,6 +266,23 @@ export default async function roteiroCuponsCancelamento({ nav, base, ok, foto, l
     ok(await aparece(page.getByText('Você pediu o cancelamento desta venda')), 'a Execução pede o cancelamento também pelo Balcão');
     ok(S.chamadas.at(-1)?.[0] === 'pedir-cancelamento', 'o pedido do Balcão foi enviado');
     ok(!erros.length, `Balcão sem erro de script (${umaLinha(erros.join('; '))})`);
+    await ctx.close();
+  }
+  for (const w of [320, 1280]) {
+    const S = { vendas: [venda('v1', 42), venda('v2', 42, { mesa: '7', origem: 'mesa' })] };
+    const { ctx, page } = await abrir('/pdv', w, GIL, S);
+    const abrirBusca = page.getByRole('button', { name: /Buscar \/ cancelar cupom/ });
+    await aparece(abrirBusca, 15_000);
+    await abrirBusca.first().click();
+    await page.getByPlaceholder('Senha do cupom').fill('42');
+    await botao(page, 'Buscar').click();
+    ok(await aparece(page.getByText('2 vendas com essa senha. Qual é?')), `${w}: no Balcão, a senha repetida também pergunta qual é`);
+    await page.getByRole('button', { name: /Mesa 7/ }).first().click();
+    ok(await aparece(page.getByText('Senha 42 · Mesa 7')), `${w}: abre a que a pessoa escolheu`);
+    const medida = await medir(page);
+    ok(!medida.length, `${w}: a busca do Balcão não rola nem vaza (${umaLinha(medida.join('; '))})`);
+    await page.getByRole('button', { name: /Ver as 2 vendas com essa senha/ }).click();
+    ok(await aparece(page.getByText('2 vendas com essa senha. Qual é?')), `${w}: e volta à lista`);
     await ctx.close();
   }
 }

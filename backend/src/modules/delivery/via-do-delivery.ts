@@ -243,6 +243,7 @@ export function dadosDaViaDoDelivery(
     // A observação GERAL do pedido (mig 346) — na entrega e na retirada.
     observacao: p.observacao || undefined,
     itens,
+    destacarBebidas: true, // em negrito: é o que se esquece de pôr no pacote (pedido do dono, 02/01/2027)
     mostrarValoresItem: extra.mostrarValoresItem !== false,
     subtotal,
     taxaEntrega: entrega?.cheia,

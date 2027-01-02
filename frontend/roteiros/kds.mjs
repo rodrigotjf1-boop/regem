@@ -359,7 +359,8 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     ok(fontes.obsEtq === fontes.vermelho, `etiqueta OBS vermelha cheia (${fontes.obsEtq})`);
     ok(fontes.avancar >= 48, `botão de avançar ${fontes.avancar} px`);
     const comp = await page.locator('[data-kds-cartao="b12"] .k-comp li').allTextContents();
-    ok(JSON.stringify(comp) === JSON.stringify(['sem cebola', '+ bacon']), `complementos um por linha: ${JSON.stringify(comp)}`);
+    // São 2 lanches: a linha diz o total e quantos vão em cada um (pedido do dono, 02/01/2027).
+    ok(JSON.stringify(comp) === JSON.stringify(['sem cebola (nos 2)', '+ 2x bacon (1 em cada)']), `complementos um por linha: ${JSON.stringify(comp)}`);
     // o cartão da foto do dono (12/11): a senha grande à DIREITA, as etiquetas à esquerda, a quantidade sem "×"
     const lados = await page.evaluate(() => {
       const c = document.querySelector('[data-kds-cartao="b12"]');
